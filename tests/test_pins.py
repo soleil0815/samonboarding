@@ -734,6 +734,28 @@ class ExceptionHistoryTests(unittest.TestCase):
         )
         self.assertEqual(set(groups["expired"]), {("CVE-O", "libssl3t64")})
 
+    def test_a_returning_finding_finds_an_older_entry_in_the_history(self):
+        """An older exception without pkg: is kept as "pkg:*" in the history. If the finding comes back (now with a
+        package), it must keep the old dates - not start a fresh time limit."""
+        today = dt.date(2026, 12, 5)
+        old = HEAD.rstrip("\n") + (
+            "\n\n# --- Automatic temporary exceptions (written by the security update - do not edit) ---\n\n"
+            "# Resolved automatic exceptions (kept with their dates so that a time limit is never restarted):\n"
+            "# resolved: CVE-2026-107494 pkg:* since:2026-12-05 exp:2026-12-19 HIGH\n"
+        )
+        vuln = {"id": "CVE-2026-107494", "pkg": "libssl3t64", "severity": "HIGH", "packages": ["libssl3t64 x"]}
+        back = pins.apply_auto_exceptions(old, {("CVE-2026-107494", "libssl3t64"): vuln}, dt.date(2026, 12, 10))
+        entry = [e for e in pins.trivyignore_entries(back) if e["auto"]][0]
+        self.assertEqual((entry["since"], entry["exp"]), (today, dt.date(2026, 12, 19)))
+        self.assertEqual(pins.history_records(back), [])  # active again, not listed twice
+        self.assertEqual(pins.trivyignore_problems(back, dt.date(2026, 12, 10), base=old), [])
+        # but a fresh window for it (new dates) is still refused
+        fresh = back.replace("# automatic 2026-12-05:", "# automatic 2026-12-10:").replace(
+            "exp:2026-12-19", "exp:2026-12-24"
+        )
+        problems = pins.trivyignore_problems(fresh, dt.date(2026, 12, 10), base=old)
+        self.assertTrue(any("first date changed" in p for p in problems), problems)
+
     def test_history_is_forgotten_90_days_after_expiry(self):
         first = pins.apply_auto_exceptions(HEAD, self.needed(ZSTD), self.today)
         gone = pins.apply_auto_exceptions(first, {}, self.today)
