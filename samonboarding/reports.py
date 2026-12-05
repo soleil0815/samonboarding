@@ -236,8 +236,11 @@ def counts():
     with _db() as conn:
         out = {}
         for table in TABLES:
-            row = conn.execute(f"SELECT COUNT(*) AS n, MIN(ts) AS oldest FROM {table}").fetchone()  # noqa: S608 - TABLES
-            out[table] = {"count": row["n"], "oldest": row["oldest"]}
+            count = conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"]  # noqa: S608 - TABLES
+            # the oldest by UTC: ts is local time text with its offset, which does not sort across a change of the
+            # time zone (summer/winter time, another TZ) - code logic 2026-12
+            first = conn.execute(f"SELECT ts FROM {table} ORDER BY ts_utc, id LIMIT 1").fetchone()  # noqa: S608
+            out[table] = {"count": count, "oldest": first["ts"] if first else None}
         return out
 
 

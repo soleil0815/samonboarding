@@ -79,7 +79,19 @@ def row_uac(row):
         return 512
 
 
+# Constructed attribute of AD (and Samba 4): bit 0x10 (UF_LOCKOUT) is set only while the account is really locked.
+# lockoutTime stays > 0 after the lockout duration has passed, until the next logon - it is only the fallback.
+LOCKOUT_COMPUTED = "msDS-User-Account-Control-Computed"
+UF_LOCKOUT = 0x10
+
+
 def row_is_locked(row):
+    computed = _first(row.get(LOCKOUT_COMPUTED))
+    if computed not in (None, ""):
+        try:
+            return bool(int(computed) & UF_LOCKOUT)
+        except (TypeError, ValueError):
+            pass
     value = _first(row.get("lockoutTime"))
     if value in (None, "", 0, "0"):
         return False

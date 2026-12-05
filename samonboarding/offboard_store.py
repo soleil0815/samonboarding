@@ -40,7 +40,9 @@ CREATE TABLE IF NOT EXISTS offboarded (
 CREATE INDEX IF NOT EXISTS offboarded_sam ON offboarded (sam);
 """
 # Columns added later (ALTER TABLE ... ADD COLUMN, compatible with older program versions, which ignore them)
-LATER_COLUMNS = {"folders_deleted": "TEXT NOT NULL DEFAULT ''"}
+# partial: an operator restored the account, but groups only an administrator may assign were left out - the entry
+# stays open with only those groups (groups_json) until an administrator finishes it
+LATER_COLUMNS = {"folders_deleted": "TEXT NOT NULL DEFAULT ''", "partial": "TEXT NOT NULL DEFAULT ''"}
 
 
 @contextmanager
@@ -87,6 +89,11 @@ def _row(r):
         out["folders_deleted"] = json.loads(out.get("folders_deleted") or "null")
     except ValueError:
         out["folders_deleted"] = None
+    try:
+        partial = json.loads(out.get("partial") or "null")
+    except ValueError:
+        partial = None
+    out["partial"] = partial if isinstance(partial, dict) else None
     return out
 
 
@@ -103,14 +110,16 @@ def record_entry(*, user_guid, sam, name, original_dn, original_ou, was_enabled,
     with _db() as conn:
         if user_guid:
             same = conn.execute(
-                "SELECT id, current_dn FROM offboarded WHERE user_guid = ? AND state = 'open'", (user_guid,)
+                "SELECT id, current_dn, partial FROM offboarded WHERE user_guid = ? AND state = 'open'", (user_guid,)
             )
         else:
             same = conn.execute(
-                "SELECT id, current_dn FROM offboarded WHERE lower(sam) = lower(?) AND state = 'open'", (sam,)
+                "SELECT id, current_dn, partial FROM offboarded WHERE lower(sam) = lower(?) AND state = 'open'", (sam,)
             )
         for row in same.fetchall():
-            if dn_norm(str(row["current_dn"])) == dn_norm(str(original_dn)):
+            # a partially restored entry only holds the groups that were left out: the account is back in use, so a
+            # new offboarding records its real current state instead
+            if not row["partial"] and dn_norm(str(row["current_dn"])) == dn_norm(str(original_dn)):
                 return row["id"], False
         if user_guid:
             conn.execute("DELETE FROM offboarded WHERE user_guid = ? AND state = 'open'", (user_guid,))
@@ -134,20 +143,41 @@ def record_entry(*, user_guid, sam, name, original_dn, original_ou, was_enabled,
         return cur.lastrowid, True
 
 
-def mark_folders_deleted(*, sam, dn, paths):
+def mark_folders_deleted(*, sam, dn, paths, user_guid="", interrupted=False):
     """A deletion removed folders but not the account (code audit 2026-11b): the open entry remembers it, so that a
-    later restore says that the account comes back without them. Returns the count of marked entries."""
-    note = json.dumps({"at": _now(), "paths": list(paths)[:20]}, ensure_ascii=False)
+    later restore says that the account comes back without them. `interrupted`: the program stopped during the
+    deletion, so the folders were possibly (not certainly) deleted. Returns the count of marked entries."""
+    data = {"at": _now(), "paths": list(paths)[:20]}
+    if interrupted:
+        data["interrupted"] = True
+    note = json.dumps(data, ensure_ascii=False)
     with _db() as conn:
-        n = conn.execute(
-            "UPDATE offboarded SET folders_deleted = ? WHERE state = 'open' AND lower(current_dn) = lower(?)",
-            (note, dn),
-        ).rowcount
+        n = 0
+        if user_guid:
+            n = conn.execute(
+                "UPDATE offboarded SET folders_deleted = ? WHERE state = 'open' AND user_guid = ?", (note, user_guid)
+            ).rowcount
+        if not n:
+            n = conn.execute(
+                "UPDATE offboarded SET folders_deleted = ? WHERE state = 'open' AND lower(current_dn) = lower(?)",
+                (note, dn),
+            ).rowcount
         if not n and sam:
             n = conn.execute(
                 "UPDATE offboarded SET folders_deleted = ? WHERE state = 'open' AND lower(sam) = lower(?)", (note, sam)
             ).rowcount
         return n
+
+
+def mark_partial(record_id, *, groups, dn, target_ou, actor):
+    """An operator restored the account, but some groups only an administrator may assign were left out: keep the
+    entry open with only these groups, so that an administrator can finish it. The account is already back at `dn`."""
+    note = json.dumps({"at": _now(), "by": actor or "", "targetOu": target_ou}, ensure_ascii=False)
+    with _db() as conn:
+        conn.execute(
+            "UPDATE offboarded SET groups_json = ?, partial = ?, current_dn = ?, state = 'open' WHERE id = ?",
+            (json.dumps(groups, ensure_ascii=False), note, dn, record_id),
+        )
 
 
 def update_current_dn(record_id, dn):

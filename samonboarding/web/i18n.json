@@ -1005,7 +1005,28 @@
   "Benutzername oder Passwort ist zu lang.": "User name or password is too long.",
   "Die Ziel-OU für offgeboardete Konten gibt es im AD nicht mehr - bitte in den Einstellungen anpassen. Es wurde nichts verändert.": "The target OU for offboarded accounts no longer exists in AD - please adjust it in the settings. Nothing was changed.",
   "Ist selbst ein Basispfad oder enthält einen - enthält die Ordner anderer Konten.": "Is itself a base path or contains one - it holds the folders of other accounts.",
-  "Bitte ein Standardpasswort angeben (Passwort-Modus „Festes Standardpasswort“).": "Please enter a default password (password mode “Fixed default password”)."
+  "Bitte ein Standardpasswort angeben (Passwort-Modus „Festes Standardpasswort“).": "Please enter a default password (password mode “Fixed default password”).",
+  "Dieses Konto wird gerade angelegt - bitte kurz warten.": "This account is being created right now - please wait a moment.",
+  "Mit diesem Formular wurde bereits ein Konto angelegt. Bitte das Formular zurücksetzen, um ein weiteres Konto anzulegen.": "An account was already created with this form. Please reset the form to create another account.",
+  "Ungültiger Anfrage-Schlüssel.": "Invalid request key.",
+  "Das Konto wurde bereits angelegt - das ist das Ergebnis des ersten Versuchs.": "The account was already created - this is the result of the first attempt.",
+  "Das Kennwort wird nur in der Sitzung angezeigt, in der das Konto angelegt wurde.": "The password is only shown in the session in which the account was created.",
+  "Die OU für offgeboardete Konten liegt in einer Quell-OU - bitte in den Einstellungen anpassen. Es wurde nichts verändert.": "The OU for offboarded accounts lies inside a source OU - please adjust it in the settings. Nothing was changed.",
+  "Das Konto wurde bereits wiederhergestellt. Die restlichen Gruppen kann nur ein Administrator zuweisen.": "The account was already restored. Only an administrator can assign the remaining groups.",
+  "Das Konto ist bereits wieder aktiv und liegt nicht mehr in der OU der offgeboardeten Konten - der Eintrag ist veraltet. Nur Administratoren können ihn wiederherstellen oder verwerfen.": "The account is already active again and no longer in the OU of offboarded accounts - the entry is outdated. Only administrators can restore or discard it.",
+  "Teilweise wiederhergestellt: Das Konto ist schon zurück, es fehlen nur noch Gruppen, die ein Administrator zuweisen muss.": "Partially restored: the account is already back, only groups an administrator has to assign are missing.",
+  "Achtung: Das Konto ist bereits wieder aktiv und liegt nicht mehr in der OU der offgeboardeten Konten - der Eintrag ist vermutlich veraltet. Bitte prüfen, ob die alten Gruppen noch gewünscht sind.": "Caution: the account is already active again and no longer in the OU of offboarded accounts - the entry is probably outdated. Please check whether the old groups are still wanted.",
+  "Einige Gruppen kann nur ein Administrator zuweisen - der Eintrag bleibt dafür als „teilweise wiederhergestellt“ offen.": "Some groups can only be assigned by an administrator - the entry stays open as “partially restored” for this.",
+  "Das AD-Konto wurde gelöscht (die Ordner waren nicht mehr vorhanden).": "The AD account was deleted (the folders no longer existed).",
+  "Unterbrochen (das Programm wurde während des Löschens beendet) – bitte die Simulation wiederholen.": "Interrupted (the program was stopped during the deletion) – please repeat the simulation.",
+  "Nicht übernommen: Die OU für offgeboardete Konten läge danach in einer Quell-OU. Bitte die Offboarding-Einstellungen von Hand anpassen.": "Not applied: the OU for offboarded accounts would then lie inside a source OU. Please adjust the offboarding settings by hand.",
+  "Nur inaktive Konten wie auf der Startseite": "Only inactive accounts as on the start page",
+  "Filter aufheben": "Remove filter",
+  "Teilweise wiederhergestellt": "Partially restored",
+  "Es fehlen nur noch Gruppen, die ein Administrator zuweisen muss.": "Only groups an administrator has to assign are missing.",
+  "Unterbrochen – bitte Simulation wiederholen": "Interrupted – please repeat the simulation",
+  "Beschreibung": "Description",
+  "Pager": "Pager"
  },
  "patterns": [
   [
@@ -1871,6 +1892,10 @@
   [
    "{0}: enthält jetzt mehr als bei der Simulation ({1} statt {2} Dateien, {3} statt {4} Ordner)",
    "{0}: now contains more than at the simulation ({1} instead of {2} files, {3} instead of {4} folders)"
+  ],
+  [
+   "Achtung: Ein Löschvorgang für dieses Konto wurde unterbrochen - diese Ordner wurden möglicherweise schon (teilweise) gelöscht: {0}",
+   "Caution: a deletion of this account was interrupted - these folders were possibly (partly) deleted already: {0}"
   ]
  ]
 }

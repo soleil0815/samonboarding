@@ -9,6 +9,7 @@ from .. import listcache
 from ..audit import audited
 from ..config import PWD_HINT, PWDRESET_CONFIG_FILE, SMTP_CONFIG_FILE, default_pwdreset_config, default_smtp_config
 from ..ldap_client import (
+    LOCKOUT_COMPUTED,
     ad_session,
     collect_users,
     ensure,
@@ -54,7 +55,7 @@ def _get_pwdreset_users(user):
         users = collect_users(
             conn,
             source_ous,
-            ["sAMAccountName", "displayName", "cn", "userAccountControl", "mail", "lockoutTime"],
+            ["sAMAccountName", "displayName", "cn", "userAccountControl", "mail", "lockoutTime", LOCKOUT_COMPUTED],
             build,
         )
     return {"status": "success", "users": users}

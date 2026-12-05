@@ -10,6 +10,7 @@ import contextvars
 import copy
 import hmac
 import logging
+import os
 import secrets
 import threading
 import time
@@ -18,7 +19,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .. import listcache, offboard_store
+from .. import config, listcache, offboard_store
+from ..adguid import read_guid
 from ..audit import actor_name, audit, audited
 from ..config import (
     CONFIG_FILE,
@@ -635,7 +637,7 @@ def recheck_admin(user, action="deletion"):
 # Common pre-check
 # ---------------------------------------------------------------------------
 def load_account_and_targets(user, cfg, user_dn):
-    """Check the account (OU, disabled, not oneself) and return (entry, sAMAccountName, target folders)."""
+    """Check the account (OU, disabled, not oneself) and return (entry, sAMAccountName, target folders, objectGUID)."""
     search_base = base_dn(load_json(CONFIG_FILE, default_config)["domain"])
     with ad_session(user) as conn:
         entry = resolve_account(
@@ -668,7 +670,9 @@ def load_account_and_targets(user, cfg, user_dn):
             raise HTTPException(
                 status_code=400, detail="Das Konto ist nicht deaktiviert - bitte zuerst das Offboarding durchführen."
             )
-        return entry, sam, plan_targets(conn, cfg, entry, sam, search_base)
+        # the objectGUID finds the restore entry even if the logon name changed after the offboarding
+        guid = read_guid(conn, user_dn, "(objectClass=user)")
+        return entry, sam, plan_targets(conn, cfg, entry, sam, search_base), guid
 
 
 FOUND = ("found", "takeover")
@@ -692,7 +696,7 @@ def _blockers(results):
 
 def inspect_account(user, cfg, user_dn, backend, server_errors):
     """Read the account and target folders (read-only). Returns a dict with account, results and obstacles."""
-    entry, sam, targets = load_account_and_targets(user, cfg, user_dn)
+    entry, sam, targets, _guid = load_account_and_targets(user, cfg, user_dn)
     results = [inspect_target(backend, t, server_errors, _takeover(cfg, t)) for t in targets]
     found = [r for r in results if r["status"] in FOUND]
     return {"entry": entry, "sam": sam, "results": results, "found": found, "blockers": _blockers(results)}
@@ -863,7 +867,12 @@ def _queue_mail(background, user, name, sam, results, account_deleted, ad_error=
     failed = [r for r in results if r["status"] == "failed"]
     if account_deleted:
         title, accent = "Konto gelöscht", "#e11d48"
-        outcome = "Konto und Ordner wurden gelöscht." if results else "Das AD-Konto wurde gelöscht (keine Ordner)."
+        if any(r["status"] == "deleted" for r in results):
+            outcome = "Konto und Ordner wurden gelöscht."
+        elif results:  # every planned folder had vanished since the simulation
+            outcome = "Das AD-Konto wurde gelöscht (die Ordner waren nicht mehr vorhanden)."
+        else:
+            outcome = "Das AD-Konto wurde gelöscht (keine Ordner)."
         intro = f"Das Konto von {name} ({sam}) wurde endgültig gelöscht."
     else:
         title, accent = "Löschen unvollständig", "#d97706"
@@ -896,21 +905,21 @@ def _queue_mail(background, user, name, sam, results, account_deleted, ad_error=
         background.add_task(send_notification_email, *args)
 
 
-def _forget_offboarding(sam, dn):
+def _forget_offboarding(sam, dn, guid=""):
     """A deleted account can no longer be restored: remove the saved offboarding state."""
     try:
-        offboard_store.forget_account(sam=sam, dn=dn)
+        offboard_store.forget_account(user_guid=guid, sam=sam, dn=dn)
     except Exception as e:
         log.warning("Offboarding-Eintrag fuer %s nicht entfernt: %s", sam, e)
 
 
-def _remember_deleted_folders(sam, dn, results):
+def _remember_deleted_folders(sam, dn, results, guid=""):
     """Folders are gone but the account stays: a later restore must say so (code audit 2026-11b)."""
     paths = [r["path"] for r in results if r["status"] == "deleted" or r.get("files") or r.get("dirs")]
     if not paths:
         return
     try:
-        offboard_store.mark_folders_deleted(sam=sam, dn=dn, paths=paths)
+        offboard_store.mark_folders_deleted(sam=sam, dn=dn, paths=paths, user_guid=guid)
     except Exception as e:
         log.warning("Offboarding-Eintrag fuer %s nicht markiert: %s", dn, e)
 
@@ -923,7 +932,8 @@ def run_deletion(user, cfg, plan, mail=None, on_locked=None):
 
     Returns the result (status success/partial). Errors as HTTPException/AdError. mail(name, sam, results,
     account_deleted, ad_error) is called on success and on a partial result. on_locked() runs as soon as
-    the lock for the account is held (the caller consumes the plan there).
+    the lock for the account is held (the caller consumes the plan there). Right before the first change, the
+    running job (if any) notes on disk that deleting has begun (see _note_deleting).
     """
     lock_key = plan["dn"].lower()
     with _running_lock:
@@ -936,7 +946,7 @@ def run_deletion(user, cfg, plan, mail=None, on_locked=None):
     details = {"sam": plan["sam"]}
     ok = False
     try:
-        entry, sam, targets = load_account_and_targets(user, cfg, plan["dn"])
+        entry, sam, targets, guid = load_account_and_targets(user, cfg, plan["dn"])
         if sam.lower() != plan["sam"].lower():
             raise HTTPException(status_code=409, detail="Das Konto hat sich seit der Simulation geändert.")
         name = row_display_name(entry)
@@ -956,6 +966,10 @@ def run_deletion(user, cfg, plan, mail=None, on_locked=None):
                 )
 
             planned = {p.lower() for p in plan["paths"]}
+            # Code logic 2026-12: before the first removal - if the program stops in the middle, the reports still
+            # say what was about to be deleted (and the job file lets the next start mark it as interrupted)
+            audit(actor_name(user), "deletion-started", entry.dn, sam=sam, paths=list(plan["paths"]))
+            _note_deleting(guid, list(plan["paths"]))
             results = []
             for r in fresh:
                 if r["path"].lower() not in planned:
@@ -1006,7 +1020,7 @@ def run_deletion(user, cfg, plan, mail=None, on_locked=None):
         ]
         if failed:
             details["error"] = f"{len(failed)} Ordner nicht vollständig gelöscht - AD-Konto bleibt bestehen"
-            _remember_deleted_folders(sam, entry.dn, results)
+            _remember_deleted_folders(sam, entry.dn, results, guid)
             if mail:
                 mail(name, sam, results, False, None)
             return {
@@ -1029,12 +1043,12 @@ def run_deletion(user, cfg, plan, mail=None, on_locked=None):
                 ensure(conn, deleted, "AD-Konto löschen")
             except HTTPException as e:
                 details["error"] = f"Ordner gelöscht, aber AD-Konto nicht: {e.detail}"
-                _remember_deleted_folders(sam, entry.dn, results)
+                _remember_deleted_folders(sam, entry.dn, results, guid)
                 if mail:
                     mail(name, sam, results, False, e.detail)
                 raise AdError(f"Die Ordner wurden gelöscht, das AD-Konto aber nicht: {e.detail}") from e
         ok = True
-        _forget_offboarding(sam, entry.dn)
+        _forget_offboarding(sam, entry.dn, guid)
         if mail:
             mail(name, sam, results, True, None)
         return {
@@ -1094,6 +1108,8 @@ def run_single_job(job_id, user, cfg, plan, plan_id):
     entry = job["items"][0]
     entry["status"] = "running"
     job["current"] = plan["sam"]
+    _persist_item(job_id, 0, status="running")
+    token = _current_item.set((job_id, 0))
 
     mails = []  # sent only when the job is finished: a slow mail server must not keep it (and the account) running
 
@@ -1114,11 +1130,13 @@ def run_single_job(job_id, user, cfg, plan, plan_id):
         log.exception("Loeschauftrag: Fehler bei %s", plan["sam"])
         entry.update(status="error", message=f"Unerwarteter Fehler: {e}")
     finally:
+        _current_item.reset(token)
         drop_plan(plan_id)
         job["done"] = 1
         job["current"] = ""
         job["finished"] = True
         job["finishedAt"] = time.time()
+        _persist_done(job_id)
     for args in mails:
         try:
             _queue_mail(_SendNow, user, *args)
@@ -1159,6 +1177,8 @@ def run_batch_job(job_id, user, cfg, items):
             entry = job["items"][index]
             entry["status"] = "running"
             job["current"] = plan["sam"]
+            _persist_item(job_id, index, status="running")
+            token = _current_item.set((job_id, index))
             try:
                 result = run_deletion(user, cfg, plan)
                 entry.update(status=result["status"], message=result["message"], results=result["results"])
@@ -1167,11 +1187,16 @@ def run_batch_job(job_id, user, cfg, items):
             except Exception as e:  # one account must not block the rest
                 log.exception("Sammellöschung: Fehler bei %s", plan["sam"])
                 entry.update(status="error", message=f"Unerwarteter Fehler: {e}")
+            finally:
+                _current_item.reset(token)
+            # finished (whatever the outcome): no longer "deleting" if the program stops later in the batch
+            _persist_item(job_id, index, status=entry["status"], message=entry["message"], deleting=False)
             job["done"] = index + 1
     finally:
         job["current"] = ""
         job["finished"] = True
         job["finishedAt"] = time.time()
+        _persist_done(job_id)
         counts = {k: sum(1 for i in job["items"] if i["status"] == k) for k in ("success", "partial", "error")}
         audit(
             actor_name(user),
@@ -1239,14 +1264,179 @@ def _new_job(user, kind, items):
     with _jobs_lock:
         _prune_jobs(now)
         _jobs[job["id"]] = job
+    _persist_new(job, items)
     return job
 
 
 def _prune_jobs(now=None):
-    """Remove jobs finished more than JOB_KEEP_SECONDS ago (call with _jobs_lock held). Running jobs stay."""
+    """Remove jobs finished more than JOB_KEEP_SECONDS ago (call with _jobs_lock held). Running jobs stay; an
+    interrupted job stays until its owner hides it (at most INTERRUPTED_KEEP_SECONDS)."""
     now = time.time() if now is None else now
-    for key in [k for k, v in _jobs.items() if v["finished"] and now - (v["finishedAt"] or now) > JOB_KEEP_SECONDS]:
-        del _jobs[key]
+    for key, v in list(_jobs.items()):
+        keep = INTERRUPTED_KEEP_SECONDS if v.get("interrupted") else JOB_KEEP_SECONDS
+        if v["finished"] and now - (v["finishedAt"] or now) > keep:
+            del _jobs[key]
+
+
+# ---------------------------------------------------------------------------
+# Running jobs on disk (data/loeschauftraege.json, code logic 2026-12): the jobs themselves live in memory, so a
+# restart or stop during a deletion would leave no trace. The file holds only the running jobs (account, planned
+# folders, whether deleting has begun); a finished job is removed again. At the next start, recover_interrupted_jobs()
+# marks what is left as interrupted: an audit entry, a note on the restore entry and a notice for the owner.
+# ---------------------------------------------------------------------------
+INTERRUPTED_KEEP_SECONDS = 14 * 86400
+INTERRUPTED_MSG = "Unterbrochen (das Programm wurde während des Löschens beendet) – bitte die Simulation wiederholen."
+_job_file_lock = threading.RLock()
+_current_item: contextvars.ContextVar = contextvars.ContextVar("deletion_job_item", default=None)
+
+
+def _update_job_file(change):
+    """Read the job list, let change(jobs) return the new list, write it back (an empty list removes the file).
+    Never raises: the deletion must not fail because of this file - the audit entries stay the record."""
+    path = config.DELETION_JOBS_FILE
+    with _job_file_lock:
+        try:
+            data = load_json(path, {"jobs": []})
+            jobs = data.get("jobs") if isinstance(data, dict) else None
+            jobs = change([j for j in jobs if isinstance(j, dict)] if isinstance(jobs, list) else [])
+            if jobs:
+                save_json(path, {"jobs": jobs}, invalidate=False)
+            elif os.path.exists(path):
+                os.remove(path)
+        except Exception as e:
+            log.warning("Loeschauftraege-Datei nicht aktualisiert: %s", e)
+
+
+def _persist_new(job, plans):
+    record = {
+        "id": job["id"],
+        "owner": job["owner"],
+        "kind": job["kind"],
+        "startedAt": job["startedAt"],
+        "state": "running",
+        "items": [
+            {
+                "dn": p["dn"],
+                "sam": p["sam"],
+                "name": p.get("name") or p["sam"],
+                "status": "pending",
+                "deleting": False,
+                "guid": "",
+                "paths": list(p.get("paths") or []),
+            }
+            for p in plans
+        ],
+    }
+    _update_job_file(lambda jobs: [*jobs, record])
+
+
+def _persist_item(job_id, index, **fields):
+    def change(jobs):
+        for j in jobs:
+            items = j.get("items")
+            if j.get("id") == job_id and isinstance(items, list) and index < len(items):
+                items[index].update(fields)
+        return jobs
+
+    _update_job_file(change)
+
+
+def _persist_done(job_id):
+    _update_job_file(lambda jobs: [j for j in jobs if j.get("id") != job_id])
+
+
+def _note_deleting(guid, paths):
+    """Called by run_deletion right before the first removal: the job item is now 'deleting'."""
+    current = _current_item.get()
+    if current:
+        _persist_item(current[0], current[1], deleting=True, guid=guid or "", paths=list(paths))
+
+
+def recover_interrupted_jobs(now=None):
+    """At startup: jobs still marked as running were interrupted by a restart or stop. Write an audit entry, note on
+    the restore entries that folders were possibly deleted, and keep the job for its owner (deletion page) until it is
+    hidden. Returns the count of interrupted jobs found now."""
+    now = time.time() if now is None else now
+    found = []
+
+    def change(jobs):
+        kept = []
+        for j in jobs:
+            if j.get("state") == "interrupted":
+                if now - float(j.get("interruptedAt") or 0) <= INTERRUPTED_KEEP_SECONDS:
+                    kept.append(j)
+                continue
+            j["state"], j["interruptedAt"] = "interrupted", now
+            for item in j.get("items") or []:
+                if isinstance(item, dict) and item.get("status") in ("pending", "running"):
+                    item["interruptedWhileDeleting"] = bool(item.get("deleting"))
+                    item["status"], item["message"] = "interrupted", INTERRUPTED_MSG
+            found.append(j)
+            kept.append(j)
+        return kept
+
+    _update_job_file(change)
+    for j in found:
+        items = [i for i in j.get("items") or [] if isinstance(i, dict)]
+        hit = [i for i in items if i.get("interruptedWhileDeleting")]
+        for item in hit:
+            try:
+                offboard_store.mark_folders_deleted(
+                    sam=item.get("sam", ""),
+                    dn=item.get("dn", ""),
+                    paths=item.get("paths") or [],
+                    user_guid=item.get("guid", ""),
+                    interrupted=True,
+                )
+            except Exception as e:
+                log.warning("Offboarding-Eintrag fuer %s nicht markiert: %s", item.get("dn"), e)
+        audit(
+            j.get("owner") or "-",
+            "deletion-interrupted",
+            items[0].get("dn", "") if len(items) == 1 else f"{len(items)} Konten",
+            ok=False,
+            accounts=[i.get("sam") for i in items if i.get("status") == "interrupted"],
+            deleting=[i.get("sam") for i in hit],
+            paths=[p for i in hit for p in i.get("paths") or []],
+        )
+        log.warning("Loeschauftrag %s wurde unterbrochen (Neustart waehrend des Loeschens)", j.get("id"))
+    _load_interrupted()
+    return len(found)
+
+
+def _load_interrupted():
+    """Show the interrupted jobs on the deletion page of their owner (as finished jobs)."""
+    with _job_file_lock:
+        data = load_json(config.DELETION_JOBS_FILE, {"jobs": []})
+    jobs = data.get("jobs") if isinstance(data, dict) else None
+    with _jobs_lock:
+        for j in jobs if isinstance(jobs, list) else []:
+            if not isinstance(j, dict) or j.get("state") != "interrupted" or not j.get("id"):
+                continue
+            items = [i for i in j.get("items") or [] if isinstance(i, dict)]
+            _jobs[j["id"]] = {
+                "id": j["id"],
+                "owner": str(j.get("owner") or ""),
+                "kind": j.get("kind") if j.get("kind") in ("single", "batch") else "batch",
+                "total": len(items),
+                "done": len(items),
+                "current": "",
+                "finished": True,
+                "interrupted": True,
+                "startedAt": float(j.get("startedAt") or 0),
+                "finishedAt": float(j.get("interruptedAt") or time.time()),
+                "items": [
+                    {
+                        "dn": i.get("dn", ""),
+                        "sam": i.get("sam", ""),
+                        "name": i.get("name") or i.get("sam", ""),
+                        "status": i.get("status") or "interrupted",
+                        "message": i.get("message") or "",
+                        "results": [],
+                    }
+                    for i in items
+                ],
+            }
 
 
 def _start_job(target, *args):
@@ -1295,10 +1485,12 @@ def dismiss_deletion_job(job_id: str, user: dict = Depends(get_current_user)):
     if not job["finished"]:
         raise HTTPException(status_code=409, detail="Der Löschauftrag läuft noch.")
     with _jobs_lock:
-        for key in [
+        gone = [
             k
             for k, v in _jobs.items()
             if v["owner"] == job["owner"] and v["finished"] and v["startedAt"] <= job["startedAt"]
-        ]:
+        ]
+        for key in gone:
             del _jobs[key]
+    _update_job_file(lambda jobs: [j for j in jobs if j.get("id") not in gone])  # interrupted jobs on disk
     return {"status": "success"}

@@ -3,6 +3,7 @@
 """Offboarding: disable the account, remove it from groups and move it to the target OU."""
 
 import logging
+import time
 
 import ldap3
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -11,7 +12,7 @@ from .. import listcache, offboard_store
 from ..adguid import read_guid
 from ..audit import actor_name, audited
 from ..config import OFFBOARDING_CONFIG_FILE, SMTP_CONFIG_FILE, default_offboarding_config, default_smtp_config
-from ..dn import dn_norm, parent_dn, rdn_label, split_dn
+from ..dn import dn_in_any, dn_norm, parent_dn, rdn_label, split_dn
 from ..errors import AdError
 from ..ldap_client import (
     ad_session,
@@ -30,6 +31,7 @@ from ..permissions import resolve_account
 from ..protection import mark_protected, privileged_reason, protected_message
 from ..sessions import get_current_user
 from ..storage import load_json
+from .dashboard import counts_as_inactive
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -57,15 +59,27 @@ def _get_offboarding_users(user):
             # replicated to every DC, but only updated every 9-14 days (msDS-LogonTimeSyncInterval): an
             # approximate value; None = never logged on. Only displayed, never stored or logged.
             "lastLogon": row_filetime(row, "lastLogonTimestamp"),
+            # counted on the start page as "no logon for 90 days" (the card opens this list filtered to them)
+            "inactive": counts_as_inactive(row, now),
             "ou": ou,
             "_adminCount": row.text("adminCount") == "1",
         }
 
+    now = time.time()
     with ad_session(user) as conn:
         users = collect_users(
             conn,
             source_ous,
-            ["sAMAccountName", "displayName", "cn", "userAccountControl", "mail", "adminCount", "lastLogonTimestamp"],
+            [
+                "sAMAccountName",
+                "displayName",
+                "cn",
+                "userAccountControl",
+                "mail",
+                "adminCount",
+                "lastLogonTimestamp",
+                "whenCreated",
+            ],
             build,
         )
         mark_protected(conn, users, user)
@@ -112,12 +126,26 @@ def note_current_dn(record_id, dn):
         log.warning("Offboarding-Eintrag %s nicht aktualisiert: %s", record_id, e)
 
 
+def require_target_outside_sources(off_cfg):
+    """Code logic 2026-12: the rule of the settings page (the OU for offboarded accounts must not lie in a source OU)
+    also at runtime - the settings file may have been changed elsewhere (e.g. "fix references"). Checked before
+    anything is changed."""
+    target_ou = off_cfg.get("targetOu") or ""
+    if target_ou and dn_in_any(target_ou, [o for o in off_cfg.get("sourceOus", []) if o]):
+        raise HTTPException(
+            status_code=400,
+            detail="Die OU für offgeboardete Konten liegt in einer Quell-OU - bitte in den Einstellungen anpassen. "
+            "Es wurde nichts verändert.",
+        )
+
+
 def offboard_account(user, off_cfg, user_dn):
     """Disable an account, remove it from all groups and move it to the target OU (with an audit entry).
     Returns {'sam', 'name', 'removed', 'failed'}; errors are raised as HTTPException/AdError."""
     target_ou = off_cfg.get("targetOu")
     if not target_ou:
         raise HTTPException(status_code=400, detail="Keine Ziel-OU für deaktivierte Benutzer konfiguriert.")
+    require_target_outside_sources(off_cfg)
 
     with audited(user, "offboarding", user_dn, targetOu=target_ou) as info:
         removed_groups, failed_groups = [], []
@@ -259,7 +287,13 @@ def execute_offboarding_batch(
     data: OffboardBatchModel, background: BackgroundTasks, user: dict = Depends(get_current_user)
 ):
     """Offboard several accounts one after another. An error (e.g. a protected account) does not stop the others."""
-    dns = list(dict.fromkeys(data.userDns))
+    # the same account twice (another spelling of the DN) is offboarded once
+    dns, seen = [], set()
+    for dn in data.userDns:
+        key = dn_norm(dn)
+        if dn and key not in seen:
+            seen.add(key)
+            dns.append(dn)
     if not dns:
         raise HTTPException(status_code=400, detail="Keine Konten ausgewählt.")
     if len(dns) > MAX_BATCH:
@@ -267,6 +301,7 @@ def execute_offboarding_batch(
     off_cfg = load_json(OFFBOARDING_CONFIG_FILE, default_offboarding_config)
     if not off_cfg.get("targetOu"):
         raise HTTPException(status_code=400, detail="Keine Ziel-OU für deaktivierte Benutzer konfiguriert.")
+    require_target_outside_sources(off_cfg)
 
     done, failed = [], []
     for dn in dns:
