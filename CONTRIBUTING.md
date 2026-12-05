@@ -21,7 +21,8 @@ Small, focused pull requests are welcome. For larger changes please open an issu
 - **Language:** code, comments, commit messages and pull requests in English. Documentation is bilingual: `README.md` (English) / `README.de.md` (German), `CHANGELOG.md` / `CHANGELOG.de.md`. Interface texts are German with the English translation in `samonboarding/web/i18n.json`.
 - **Tests:** every change comes with a test; every bug fix with a test that fails without the fix. Before you push, run:
   ```bash
-  pip install -r requirements-dev.txt
+  pip install --require-hashes -r requirements-build.txt   # build tools for gssapi/krb5 (needs libkrb5-dev)
+  pip install --require-hashes --no-build-isolation -r requirements-dev.txt
   python3 -m unittest discover -s tests -p 'test_*.py'
   ruff check . && ruff format --check .
   pyright

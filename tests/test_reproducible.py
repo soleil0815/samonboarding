@@ -18,26 +18,36 @@ def lines(name):
     ]
 
 
+def requirements(name):
+    """Logical lines of a requirements file ('\\' continuation lines joined), without comments."""
+    text = (ROOT / name).read_text(encoding="utf-8").replace("\\\n", " ")
+    return [" ".join(line.split()) for line in text.splitlines() if line.strip() and not line.startswith("#")]
+
+
+HASHED = r"^[A-Za-z0-9_.-]+==[0-9][0-9A-Za-z.+-]*( --hash=sha256:[0-9a-f]{64})+$"
+
+
 class PythonPinsTests(unittest.TestCase):
     def test_all_packages_exact(self):
-        reqs = lines("requirements.txt")
+        reqs = requirements("requirements.txt")
         self.assertGreater(len(reqs), 10)  # including dependencies, not only the direct packages
         for req in reqs:
-            self.assertRegex(req, r"^[A-Za-z0-9_.-]+==[0-9][0-9A-Za-z.+-]*$")
+            self.assertRegex(req, HASHED)  # exact version and the hashes of its files (pip --require-hashes)
         names = {r.split("==")[0].lower().replace("_", "-") for r in reqs}
         for direct in ("fastapi", "uvicorn", "ldap3", "pydantic", "smbprotocol", "pypsrp", "starlette", "cryptography"):
             self.assertIn(direct, names)
 
     def test_direct_packages_are_in_lock_file(self):
-        locked = {r.split("==")[0].lower().replace("_", "-") for r in lines("requirements.txt")}
+        locked = {r.split("==")[0].lower().replace("_", "-") for r in requirements("requirements.txt")}
         for req in lines("requirements.in"):
             name = re.split(r"[<>=!~ ]", req, maxsplit=1)[0].lower().replace("_", "-")
             self.assertIn(name, locked)
 
     def test_dev_tools_exact(self):
-        for req in lines("requirements-dev.txt"):
-            if not req.startswith("-r"):
-                self.assertIn("==", req)
+        for name in ("requirements-dev.txt", "requirements-build.txt"):
+            for req in requirements(name):
+                if not req.startswith("-r"):
+                    self.assertRegex(req, HASHED, name)
 
     def test_starlette_at_least_1_3_1(self):
         """Vulnerabilities up to Starlette 1.3.0 (CVE-2025-62727, CVE-2026-54283 and others)."""
@@ -54,7 +64,35 @@ class PythonPinsTests(unittest.TestCase):
 
     def test_dockerfile_installs_only_lock_file(self):
         docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("pip install --no-cache-dir --no-deps -r requirements.txt && pip check", docker)
+        self.assertIn(
+            "pip install --no-cache-dir --no-deps --require-hashes --no-binary gssapi,krb5 -r requirements.txt "
+            "&& pip check",
+            docker,
+        )
+
+    def test_every_pip_install_checks_hashes(self):
+        """CI hardening 2026-12: nothing from PyPI without its SHA-256 hash; gssapi/krb5 only from the source."""
+        docker = (ROOT / "Dockerfile").read_text(encoding="utf-8").replace("\\\n", " ")
+        parts = [part for line in docker.splitlines() for part in line.split("&&") if " -r " in part and "pip " in part]
+        self.assertEqual(len(parts), 3)  # build tools, gssapi/krb5 from the source, the lock list
+        for part in parts:
+            self.assertIn("--require-hashes", part, part)
+        build = docker[docker.index("AS kerberos") : docker.rindex("FROM ${PYTHON_IMAGE}")]
+        self.assertIn("pip install --no-cache-dir --no-deps --require-hashes -r requirements-build.txt", build)
+        self.assertIn("--no-build-isolation --require-hashes --no-binary gssapi,krb5", build)
+        self.assertNotIn("grep -E '^(gssapi|krb5)=='", build)  # the hash lines must come along
+        flows = ROOT / ".github" / "workflows"
+        for flow in flows.glob("*.yml"):
+            text = flow.read_text(encoding="utf-8")
+            for line in text.splitlines():
+                if "pip install" in line and "pip=" not in line:
+                    self.fail(f"{flow.name}: pip install outside the hashed install: {line.strip()}")
+        build_yml = (flows / "build.yml").read_text(encoding="utf-8")
+        self.assertIn('pip="/tmp/lint/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps"',
+                      build_yml)  # fmt: skip
+        self.assertIn("$pip -r requirements-build.txt", build_yml)
+        self.assertIn("$pip --no-build-isolation --no-binary gssapi,krb5 -r requirements-dev.txt", build_yml)
+        self.assertIn("-r requirements.txt", lines("requirements-dev.txt"))
 
 
 class ImagePinsTests(unittest.TestCase):

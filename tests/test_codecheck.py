@@ -56,11 +56,17 @@ class PyrightTests(unittest.TestCase):
 
     def test_in_workflow_with_the_image_packages(self):
         step = lint_step()
-        self.assertIn("pip install --quiet --disable-pip-version-check --no-deps -r requirements.txt", step)
-        self.assertIn("\"pyright==$(sed -n 's/^pyright==//p' requirements-dev.txt)\"", step)
+        # requirements-dev.txt includes requirements.txt: pyright and ruff with exactly the image's packages, all
+        # checked against their hashes
+        self.assertIn(
+            'pip="/tmp/lint/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps"', step
+        )
+        self.assertIn("$pip --no-build-isolation --no-binary gssapi,krb5 -r requirements-dev.txt", step)
         self.assertIn("/tmp/lint/bin/pyright --pythonpath /tmp/lint/bin/python", step)
         self.assertLess(step.index("ruff check ."), step.index("/tmp/lint/bin/pyright"))
-        self.assertRegex((ROOT / "requirements-dev.txt").read_text(encoding="utf-8"), r"(?m)^pyright==\d+\.\d+\.\d+$")
+        dev = (ROOT / "requirements-dev.txt").read_text(encoding="utf-8")
+        self.assertRegex(dev, r"(?m)^pyright==\d+\.\d+\.\d+ \\$")
+        self.assertRegex(dev, r"(?m)^-r requirements\.txt$")
 
 
 if __name__ == "__main__":
