@@ -1453,8 +1453,12 @@ def apply_auto_exceptions(text, needed, today):
         days = AUTO_DAYS[severity]
         old = active.get((cve, pkg)) or active.get((cve, ANY_PKG))
         source = (cve, pkg) if (cve, pkg) in active else (cve, ANY_PKG)
-        if old is None and (cve, pkg) in history:
-            old, source = history[(cve, pkg)], ("history", cve, pkg)
+        if old is None:
+            # back from the history - also an older entry without pkg: (kept as "pkg:*")
+            for key in ((cve, pkg), (cve, ANY_PKG)):
+                if key in history:
+                    old, source = history[key], ("history", *key)
+                    break
         if old is not None:
             used.add(source)
             since, exp, old_severity = old["since"], old["exp"], old["severity"] or severity
@@ -1472,7 +1476,8 @@ def apply_auto_exceptions(text, needed, today):
         blocks.append(f"{reason}\n{cve} pkg:{pkg} exp:{exp.isoformat()}")
     resolved = []
     for (cve, pkg), e in active.items():
-        if (cve, pkg) not in used and e["since"] and pkg != ANY_PKG:
+        # an older entry without pkg: is kept as "pkg:*" - deleting it would let it start again with a new time limit
+        if (cve, pkg) not in used and e["since"]:
             resolved.append({"id": cve, "pkg": pkg, "since": e["since"], "exp": e["exp"], "severity": e["severity"]})
     resolved += [h for (cve, pkg), h in history.items() if ("history", cve, pkg) not in used]
     lines = sorted(

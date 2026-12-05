@@ -18,3 +18,9 @@
 # starting with "# automatic " marks them; the pull request check compares them with main).
 #
 # Without entries = nothing is ignored.
+
+# --- Automatic temporary exceptions (written by the security update - do not edit) ---
+
+# Resolved automatic exceptions (kept with their dates so that a time limit is never restarted):
+# resolved: CVE-2026-107494 pkg:* since:2026-12-05 exp:2026-12-19 HIGH
+# resolved: CVE-2026-124709 pkg:* since:2026-12-05 exp:2026-12-19 HIGH
