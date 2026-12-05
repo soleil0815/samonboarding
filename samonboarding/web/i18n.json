@@ -1938,7 +1938,9 @@
   ],
   [
    "Achtung: Ein Löschvorgang für dieses Konto wurde unterbrochen - diese Ordner wurden möglicherweise schon (teilweise) gelöscht: {0}",
-   "Caution: a deletion of this account was interrupted - these folders were possibly (partly) deleted already: {0}",
+   "Caution: a deletion of this account was interrupted - these folders were possibly (partly) deleted already: {0}"
+  ],
+  [
    "Domain Controller {0} nicht erreichbar. Bitte Netzwerk und DC prüfen. Die genaue Ursache zeigen die Seite „Diagnose“ oder „docker compose logs“ auf dem Server.",
    "Domain controller {0} not reachable. Please check the network and the DC. The exact cause is shown on the “Diagnose” page or by “docker compose logs” on the server."
   ],
