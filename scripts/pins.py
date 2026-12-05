@@ -1472,7 +1472,9 @@ def apply_auto_exceptions(text, needed, today):
         blocks.append(f"{reason}\n{cve} pkg:{pkg} exp:{exp.isoformat()}")
     resolved = []
     for (cve, pkg), e in active.items():
-        if (cve, pkg) not in used and e["since"] and pkg != ANY_PKG:
+        # also an older entry without pkg (pkg:* in the history): otherwise it would vanish without a trace and the
+        # check against main would rightly call it "removed by hand" (that stopped the 2.12.0 release)
+        if (cve, pkg) not in used and e["since"]:
             resolved.append({"id": cve, "pkg": pkg, "since": e["since"], "exp": e["exp"], "severity": e["severity"]})
     resolved += [h for (cve, pkg), h in history.items() if ("history", cve, pkg) not in used]
     lines = sorted(
