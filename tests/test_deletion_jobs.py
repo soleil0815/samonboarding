@@ -1,8 +1,10 @@
 """Deletion as a server job (2.11.0): runs without the request, belongs to the administrator, sends its mail."""
 
 import contextvars
+import json
 import os
 import sys
+import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -23,10 +25,28 @@ PLAN = {"dn": "CN=Anna,OU=Disabled,DC=firma,DC=local", "sam": "anna", "name": "A
 MARK = contextvars.ContextVar("mark", default="")
 
 
-class JobThreadTests(unittest.TestCase):
+class _JobFile(unittest.TestCase):
+    """Running jobs are written to data/loeschauftraege.json - here into a temporary folder."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.file = os.path.join(self.tmp.name, "loeschauftraege.json")
+        patcher = mock.patch.object(deletion.config, "DELETION_JOBS_FILE", self.file)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def tearDown(self):
         deletion._jobs.clear()
 
+    def stored(self):
+        if not os.path.exists(self.file):
+            return []
+        with open(self.file, encoding="utf-8") as fh:
+            return json.load(fh)["jobs"]
+
+
+class JobThreadTests(_JobFile):
     def test_job_runs_in_its_own_thread_with_the_requests_context(self):
         seen, done = {}, threading.Event()
 
@@ -117,6 +137,122 @@ class JobThreadTests(unittest.TestCase):
         old.update(finished=True, finishedAt=1.0)
         deletion._new_job(ADMIN, "single", [PLAN])
         self.assertNotIn(old["id"], deletion._jobs)
+
+
+class InterruptedJobTests(_JobFile):
+    """Code logic 2026-12: a restart during a deletion leaves a trace - audit entry, restore note, notice."""
+
+    PLANS = [
+        dict(PLAN, paths=["\\\\fs\\home$\\anna"]),
+        {"dn": "CN=Bert,OU=Disabled,DC=firma,DC=local", "sam": "bert", "name": "Bert", "paths": []},
+    ]
+
+    def test_running_job_is_on_disk_and_gone_when_finished(self):
+        job = deletion._new_job(ADMIN, "single", [self.PLANS[0]])
+        stored = self.stored()
+        self.assertEqual([j["id"] for j in stored], [job["id"]])
+        self.assertEqual(stored[0]["items"][0]["paths"], ["\\\\fs\\home$\\anna"])
+        result = {"status": "success", "message": "ok", "results": [], "accountDeleted": True}
+        with (
+            mock.patch.object(deletion, "run_deletion", lambda *a, **k: result),
+            mock.patch.object(deletion, "drop_plan"),
+        ):
+            deletion.run_single_job(job["id"], ADMIN, {}, self.PLANS[0], "P1")
+        self.assertEqual(self.stored(), [])
+        self.assertFalse(os.path.exists(self.file))
+
+    def _crash_during(self, kind, plans, deleting_index):
+        """Start a job, let item `deleting_index` begin deleting, then 'restart' (memory gone)."""
+        job = deletion._new_job(ADMIN, kind, plans)
+        deletion._persist_item(job["id"], deleting_index, status="running")
+        token = deletion._current_item.set((job["id"], deleting_index))
+        try:
+            deletion._note_deleting("1b4e28ba-2fa1-11d2-883f-0016d3cca427", plans[deleting_index]["paths"])
+        finally:
+            deletion._current_item.reset(token)
+        deletion._jobs.clear()
+        return job
+
+    def test_restart_marks_the_job_interrupted(self):
+        job = self._crash_during("batch", self.PLANS, 0)
+        with (
+            mock.patch.object(deletion.offboard_store, "mark_folders_deleted") as mark,
+            mock.patch.object(deletion, "audit") as audit,
+        ):
+            self.assertEqual(deletion.recover_interrupted_jobs(), 1)
+            self.assertEqual(deletion.recover_interrupted_jobs(), 0)  # only once
+        mark.assert_called_once_with(
+            sam="anna",
+            dn=PLAN["dn"],
+            paths=["\\\\fs\\home$\\anna"],
+            user_guid="1b4e28ba-2fa1-11d2-883f-0016d3cca427",
+            interrupted=True,
+        )  # bert had not begun: nothing to mark
+        self.assertEqual(audit.call_count, 1)
+        args, kwargs = audit.call_args
+        self.assertEqual(args[:2], ("admin1", "deletion-interrupted"))
+        self.assertEqual((kwargs["ok"], kwargs["deleting"], kwargs["accounts"]), (False, ["anna"], ["anna", "bert"]))
+        # the owner sees it on the deletion page (also after signing in again), nobody else does
+        jobs = deletion.list_deletion_jobs(user={"username": "admin1", "role": "Administrator"})["jobs"]
+        self.assertEqual([j["id"] for j in jobs], [job["id"]])
+        self.assertTrue(jobs[0]["finished"] and jobs[0]["interrupted"])
+        self.assertEqual({i["status"] for i in jobs[0]["items"]}, {"interrupted"})
+        self.assertIn("Simulation wiederholen", jobs[0]["items"][0]["message"])
+        self.assertEqual(deletion.list_deletion_jobs(user={"username": "admin2", "role": "Administrator"})["jobs"], [])
+        # still there after the next restart, until hidden
+        deletion._jobs.clear()
+        with mock.patch.object(deletion, "audit"):
+            deletion.recover_interrupted_jobs()
+        self.assertIn(job["id"], deletion._jobs)
+        deletion.dismiss_deletion_job(job["id"], user=ADMIN)
+        self.assertEqual(self.stored(), [])
+
+    def test_finished_items_of_a_batch_are_not_marked(self):
+        job = deletion._new_job(ADMIN, "batch", self.PLANS)
+        deletion._persist_item(job["id"], 0, status="success", message="ok", deleting=False)
+        deletion._jobs.clear()
+        with (
+            mock.patch.object(deletion.offboard_store, "mark_folders_deleted") as mark,
+            mock.patch.object(deletion, "audit") as audit,
+        ):
+            deletion.recover_interrupted_jobs()
+        mark.assert_not_called()
+        self.assertEqual(audit.call_args[1]["accounts"], ["bert"])
+        items = deletion._jobs[job["id"]]["items"]
+        self.assertEqual([i["status"] for i in items], ["success", "interrupted"])
+
+    def test_old_interrupted_jobs_are_dropped(self):
+        self._crash_during("single", [self.PLANS[0]], 0)
+        with mock.patch.object(deletion.offboard_store, "mark_folders_deleted"), mock.patch.object(deletion, "audit"):
+            deletion.recover_interrupted_jobs(now=1000.0)
+            deletion._jobs.clear()
+            deletion.recover_interrupted_jobs(now=1000.0 + deletion.INTERRUPTED_KEEP_SECONDS + 1)
+        self.assertEqual(self.stored(), [])
+        self.assertEqual(deletion._jobs, {})
+
+    def test_a_broken_file_does_not_stop_a_deletion(self):
+        with open(self.file, "w", encoding="utf-8") as fh:
+            fh.write("{kaputt")
+        job = deletion._new_job(ADMIN, "single", [self.PLANS[0]])
+        self.assertEqual([j["id"] for j in self.stored()], [job["id"]])
+
+    def test_audit_entry_before_the_first_removal(self):
+        events = []
+        entry = mock.Mock(dn=PLAN["dn"])
+        target = {"kind": "home", "label": "Basisordner", "path": "\\\\fs\\home$\\anna", "status": "found"}
+        cfg = {"home": {"takeOwnership": False}}
+        with (
+            mock.patch.object(deletion, "load_account_and_targets", lambda *a: (entry, "anna", [target], "")),
+            mock.patch.object(deletion, "backend_for", lambda *a: mock.Mock()),
+            mock.patch.object(deletion, "inspect_target", lambda *a: dict(target)),
+            mock.patch.object(deletion, "_verify_unchanged", lambda *a: []),
+            mock.patch.object(deletion, "row_display_name", lambda e: "Anna"),
+            mock.patch.object(deletion, "delete_tree", side_effect=lambda *a, **k: events.append("remove") or 1 / 0),
+            mock.patch.object(deletion, "audit", side_effect=lambda *a, **k: events.append(a[1])),
+            self.assertRaises(ZeroDivisionError),
+        ):
+            deletion.run_deletion(ADMIN, cfg, dict(PLAN, paths=[target["path"]]))
+        self.assertEqual(events[:2], ["deletion-started", "remove"])
 
 
 if __name__ == "__main__":

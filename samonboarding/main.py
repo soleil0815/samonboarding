@@ -100,6 +100,11 @@ async def _lifespan(app):
         offboard_store.reset_stale_claims()
     except Exception as e:
         log.warning("Wiederherstellungs-Eintraege konnten nicht geprueft werden: %s", e)
+    try:
+        # a deletion that was running when the program stopped: audit entry, note on the restore entry, notice
+        deletion.recover_interrupted_jobs()
+    except Exception as e:
+        log.warning("Unterbrochene Loeschauftraege konnten nicht geprueft werden: %s", e)
     stop = privacy.start_retention_thread()
     try:
         stop_update_check = updatecheck.start_thread()

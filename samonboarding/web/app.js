@@ -677,6 +677,9 @@ async function repairReferences() {
         const data = await res.json().catch(() => ({}));
         if(!res.ok) { showToast(data.detail || 'Verweise konnten nicht angepasst werden.', 'error'); return; }
         showToast('Verweise angepasst: ' + (data.fixed || []).length, 'success');
+        // e.g. the OU for offboarded accounts would end up inside a source OU: that setting was left unchanged
+        const skipped = data.skipped || [];
+        if(skipped.length) alert(skipped.map(s => s.dn + ': ' + tr(s.skipped)).join('\n'));
         await refreshAllLdapData(true);
     } catch(e) {
         showToast('Verweise konnten nicht angepasst werden.', 'error');
@@ -1378,8 +1381,10 @@ function renderOffboardRecords() {
         const groups = r.groups && r.groups.length ? `<span translate="no">${r.groups.map(esc).join(', ')}</span>` : '<span class="text-slate-500">keine</span>';
         const dismiss = currentUserRole === 'Administrator'
             ? `<button data-on-click="dismissRecord(${Number(r.id)})" class="icon-btn" title="Eintrag verwerfen" aria-label="Eintrag verwerfen"><i class="fa-solid fa-xmark"></i></button>` : '';
+        // an operator restored it; only groups an administrator has to assign are left (the groups column shows them)
+        const partial = r.partial ? `<div class="mt-1"><span class="px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[10px]" title="Es fehlen nur noch Gruppen, die ein Administrator zuweisen muss.">Teilweise wiederhergestellt</span></div>` : '';
         return `<tr class="hover:bg-slate-900/40">
-            <td class="p-3.5"><div class="text-slate-100 font-medium">${nt(r.name || r.sam)}</div><div class="text-cyan-300">${nt(r.sam)}</div></td>
+            <td class="p-3.5"><div class="text-slate-100 font-medium">${nt(r.name || r.sam)}</div><div class="text-cyan-300">${nt(r.sam)}</div>${partial}</td>
             <td class="p-3.5 font-mono text-[11px] text-slate-300">${nt(r.originalOu)}</td>
             <td class="p-3.5 text-slate-300 max-w-[14rem]">${groups}</td>
             <td class="p-3.5 text-slate-400 whitespace-nowrap">${esc(fmtDateTime(r.offboardedAt))}<div class="text-[11px] text-slate-500">von ${nt(r.offboardedBy || '-')}</div></td>
@@ -1705,10 +1710,26 @@ function lastLogonCell(iso) {
     return `<span class="text-slate-300">${d.toLocaleDateString(loc)}</span><br><span class="${tone} text-[10px]">${ago}</span>`;
 }
 
+// Only the accounts the start page card "no logon for 90 days" counts (set when coming from the card)
+let offInactiveOnly = false;
+function countedAsInactive(u) {
+    return !!u.inactive && offboardable(u);
+}
+function setInactiveFilter(on) {
+    offInactiveOnly = !!on;
+    const chip = document.getElementById('off-inactive-filter');
+    if(chip) chip.classList.toggle('hidden', !offInactiveOnly);
+}
+function clearInactiveFilter() {
+    setInactiveFilter(false);
+    filterOffboardTable();
+}
+
 function filterOffboardTable() {
     const query = document.getElementById('offboard-search').value.toLowerCase();
-    const filtered = cachedOffboardUsers.filter(u => 
-        u.name.toLowerCase().includes(query) || u.sam.toLowerCase().includes(query) || (u.mail && u.mail.toLowerCase().includes(query))
+    const filtered = cachedOffboardUsers.filter(u =>
+        (!offInactiveOnly || countedAsInactive(u)) &&
+        (u.name.toLowerCase().includes(query) || u.sam.toLowerCase().includes(query) || (u.mail && u.mail.toLowerCase().includes(query)))
     );
     renderOffboardTable(sortOffboardUsers(filtered));
 }
@@ -2083,6 +2104,7 @@ async function switchTab(targetTab) {
         }
     });
     toggleSidebar(false);
+    if(targetTab !== 'offboard') setInactiveFilter(false);  // the filter only applies when coming from the start page card
     const main = document.querySelector('.app-main');
     if(main) main.scrollTop = 0;
     currentTab = targetTab;
@@ -2095,8 +2117,8 @@ async function switchTab(targetTab) {
 }
 
 // ---------------------------------------------------------------
-// Start page: what needs doing, counted from the existing lists
-// (no extra AD query: the server answers from its 60-second cache)
+// Start page: what needs doing. The server counts live with LDAP filters on the DC (GET /api/dashboard, never
+// cached) and sends only numbers - no account lists
 // ---------------------------------------------------------------
 function greeting(hour) {
     if(hour < 5) return 'Guten Abend';
@@ -2255,8 +2277,10 @@ function startDashAutoRefresh() {
     document.addEventListener('visibilitychange', dashAutoRefresh);
 }
 
-// Card "no logon for 90 days": open the offboarding list, oldest logon first
+// Card "no logon for 90 days": open the offboarding list, oldest logon first, showing only the accounts the card
+// counts (enabled, older than 90 days, not protected, not one's own) - the filter can be removed in the list
 async function openInactiveAccounts() {
+    setInactiveFilter(true);
     setOffboardSort('asc');
     await switchTab('offboard');
 }
@@ -3045,7 +3069,9 @@ const DEL_JOB_STATUS = {
     running: ['Läuft…', 'text-amber-300'],
     success: ['Gelöscht', 'text-emerald-400'],
     partial: ['Unvollständig – Konto besteht weiter', 'text-amber-400'],
-    error: ['Nicht gelöscht', 'text-rose-400']
+    error: ['Nicht gelöscht', 'text-rose-400'],
+    // the program was stopped during the deletion (found at the next start): folders may be partly deleted
+    interrupted: ['Unterbrochen – bitte Simulation wiederholen', 'text-amber-400']
 };
 
 async function pollDeletionJob(jobId, failures, view) {
@@ -3175,6 +3201,9 @@ async function executeDeletion() {
 
 // Result of a single deletion (job of kind "single")
 function singleResultHtml(item) {
+    if(item.status === 'interrupted') {
+        return `<div class="p-4 rounded-xl border border-amber-500/40 bg-amber-500/5 text-xs text-amber-200 space-y-1"><div class="font-semibold">Unterbrochen – bitte Simulation wiederholen</div><div translate="no" class="font-mono">${esc(item.name || '')} (${esc(item.sam || '')})</div><div>${esc(item.message || '')}</div></div>`;
+    }
     if(item.status === 'error') {
         return `<div class="p-4 rounded-xl border border-rose-500/30 bg-rose-500/5 text-xs text-rose-300 space-y-1"><div class="font-semibold">Es wurde nicht (vollständig) gelöscht.</div><div>${esc(item.message || 'Fehler beim Löschen.')}</div></div>`;
     }
@@ -3655,7 +3684,19 @@ function togglePwdMode() {
     document.getElementById('static-pwd-box').classList.toggle('hidden', mode !== 'static');
 }
 
+// One random key per form fill: if the answer to "create" is lost and the form is sent again, the server returns the
+// account it already created instead of creating a second one (TIM.TEST2). New key after success and on reset.
+function newOnboardKey() {
+    const bytes = new Uint8Array(16);
+    const c = (typeof crypto !== 'undefined' && crypto && crypto.getRandomValues) ? crypto : null;
+    if(c) c.getRandomValues(bytes);
+    else for(let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+let onboardKey = newOnboardKey();
+
 function resetOnboardingForm() {
+    onboardKey = newOnboardKey();
     document.getElementById('hire-fn').value = '';
     document.getElementById('hire-ln').value = '';
     document.getElementById('hire-mail').value = '';
@@ -3692,7 +3733,7 @@ function openTemplateModal(id) {
     if(currentUserRole !== "Administrator") return alert("Keine Berechtigung.");
     document.getElementById('template-modal').classList.remove('hidden');
     loadMailDetect();
-    const fields = ['initials', 'displayname', 'office', 'telephone', 'mail', 'website', 'street', 'pobox', 'postalcode', 'city', 'state', 'country', 'homephone', 'mobile', 'fax', 'ipphone', 'notes', 'title', 'dept', 'company', 'manager', 'profile', 'script', 'homedir'];
+    const fields = ['initials', 'displayname', 'description', 'office', 'telephone', 'website', 'street', 'pobox', 'postalcode', 'city', 'state', 'country', 'homephone', 'pager', 'mobile', 'fax', 'ipphone', 'notes', 'title', 'dept', 'company', 'manager', 'profile', 'script', 'homedir'];
 
     if(id) {
         const item = templates.find(x => x.id === id);
@@ -3710,9 +3751,9 @@ function openTemplateModal(id) {
         const mapData = {
             initials: item.initials,
             displayname: item.displayName,
+            description: item.description,
             office: item.office,
             telephone: item.telephone,
-            mail: item.mail,
             website: item.website,
             street: item.street,
             pobox: item.pobox,
@@ -3721,6 +3762,7 @@ function openTemplateModal(id) {
             state: item.state,
             country: item.country,
             homephone: item.homePhone,
+            pager: item.pager,
             mobile: item.mobile,
             fax: item.fax,
             ipphone: item.ipPhone,
@@ -3796,9 +3838,9 @@ async function _saveTemplateFromModal() {
             pwdNeverExpires: document.getElementById('tpl-never-expire') ? document.getElementById('tpl-never-expire').checked : false,
             initials: getVal('tpl-initials'),
             displayName: getVal('tpl-displayname'),
+            description: getVal('tpl-description'),
             office: getVal('tpl-office'),
             telephone: getVal('tpl-telephone'),
-            mail: getVal('tpl-mail'),
             website: getVal('tpl-website'),
             street: getVal('tpl-street'),
             pobox: getVal('tpl-pobox'),
@@ -3807,6 +3849,7 @@ async function _saveTemplateFromModal() {
             state: getVal('tpl-state'),
             country: getVal('tpl-country'),
             homePhone: getVal('tpl-homephone'),
+            pager: getVal('tpl-pager'),
             mobile: getVal('tpl-mobile'),
             fax: getVal('tpl-fax'),
             ipPhone: getVal('tpl-ipphone'),
@@ -3886,12 +3929,14 @@ async function _submitOnboard() {
         firstName: fn,
         lastName: ln,
         customMail: (mailMode === 'exchange' || mailMode === 'cloud') ? '' : mail,
-        templateId: parseInt(document.getElementById('hire-template').value)
+        templateId: parseInt(document.getElementById('hire-template').value),
+        requestKey: onboardKey
     };
 
     const res = await fetch('/api/onboard', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data) });
     const result = await res.json().catch(() => ({}));
     if(res.ok) {
+        onboardKey = newOnboardKey();  // the next submit is a new account (the same form again only after an error)
         lastCreatedUser = {
             sam: result.samAccountName,
             upn: result.upn,

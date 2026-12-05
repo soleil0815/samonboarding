@@ -55,6 +55,7 @@ RULES = ("show", "domain", "host", "mail", "dn", "unc", "text", "dns", "uncs", "
 _LOCATION = {"enabled": "show", "roots": "uncs", "useAdAttr": "show", "suffixes": "show", "takeOwnership": "show"}
 
 CONFIG_RULES = {
+    # "backend" (AD_BACKEND) had no effect and was removed; older config.json files may still contain it
     "config.json": {"domain": "domain", "dc_ip": "host", "backend": "show"},
     "smtp_config.json": {
         "enabled": "show",
@@ -116,7 +117,7 @@ TEMPLATE_RULES = {
             "description",
             "office",
             "telephone",
-            "mail",
+            "mail",  # no longer saved (never used); older templates.json files may still contain it
             "website",
             "street",
             "pobox",
@@ -141,7 +142,6 @@ TEMPLATE_RULES = {
 ENV_RULES = {
     "AD_DOMAIN": "domain",
     "AD_DC_IP": "host",
-    "AD_BACKEND": "show",
     "CUSTOM_OPERATOR_GROUP": "text",
     "DATA_DIR": "set",
     "LDAP_CA_FILE": "set",
@@ -198,6 +198,7 @@ KNOWN_DATA_FILES = {
     "templates.json",
     "reports.db",
     "offboarding.db",
+    "loeschauftraege.json",  # running deletion jobs (removed when they finish, see routers/deletion.py)
     "audit.log",
     datastate.STATE_NAME,
     datastate.PENDING_NAME,

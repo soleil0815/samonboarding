@@ -706,6 +706,7 @@
                                     <input type="text" id="offboard-search" data-on-input="filterOffboardTable()" placeholder="Konto suchen..." class="bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-slate-100 text-xs focus:outline-none focus:border-cyan-500">
                                 </div>
                                 <span id="offboard-count" class="count-chip">0 Konten</span>
+                                <button id="off-inactive-filter" type="button" data-on-click="clearInactiveFilter()" class="hidden px-3 py-1.5 bg-amber-500/10 border border-amber-500/40 rounded-xl text-xs text-amber-300" title="Filter aufheben"><i class="fa-solid fa-filter mr-1"></i> <span>Nur inaktive Konten wie auf der Startseite</span> <i class="fa-solid fa-xmark ml-1"></i></button>
                                 <button id="off-batch-btn" data-on-click="executeOffboardBatch()" disabled class="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-medium shadow"><i class="fa-solid fa-user-slash mr-1"></i> Auswahl offboarden (<span id="off-sel-count">0</span>)</button>
                             </div>
                         </div>
@@ -1475,7 +1476,7 @@
                         <div><label class="block text-slate-400 mb-1">Anzeigename</label><input type="text" id="tpl-displayname" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div><label class="block text-slate-400 mb-1">Büro</label><input type="text" id="tpl-office" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div><label class="block text-slate-400 mb-1">Telefon</label><input type="text" id="tpl-telephone" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">E-Mail (Template)</label><input type="text" id="tpl-mail" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label class="block text-slate-400 mb-1">Beschreibung</label><input type="text" id="tpl-description" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div><label class="block text-slate-400 mb-1">Webseite</label><input type="text" id="tpl-website" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div><label class="block text-slate-400 mb-1">Straße</label><input type="text" id="tpl-street" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div><label class="block text-slate-400 mb-1">Postfach</label><input type="text" id="tpl-pobox" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
@@ -1489,6 +1490,7 @@
                         </div>
                         <div><label class="block text-slate-400 mb-1">Tel. Privat</label><input type="text" id="tpl-homephone" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div><label class="block text-slate-400 mb-1">Mobiltelefon</label><input type="text" id="tpl-mobile" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label class="block text-slate-400 mb-1">Pager</label><input type="text" id="tpl-pager" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div><label class="block text-slate-400 mb-1">Fax</label><input type="text" id="tpl-fax" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div><label class="block text-slate-400 mb-1">IP-Telefon</label><input type="text" id="tpl-ipphone" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div><label class="block text-slate-400 mb-1">Stellenbezeichnung</label><input type="text" id="tpl-title" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
