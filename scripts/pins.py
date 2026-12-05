@@ -1453,8 +1453,12 @@ def apply_auto_exceptions(text, needed, today):
         days = AUTO_DAYS[severity]
         old = active.get((cve, pkg)) or active.get((cve, ANY_PKG))
         source = (cve, pkg) if (cve, pkg) in active else (cve, ANY_PKG)
-        if old is None and (cve, pkg) in history:
-            old, source = history[(cve, pkg)], ("history", cve, pkg)
+        if old is None:
+            # back from the history - also an older entry without pkg: (kept as "pkg:*")
+            for key in ((cve, pkg), (cve, ANY_PKG)):
+                if key in history:
+                    old, source = history[key], ("history", *key)
+                    break
         if old is not None:
             used.add(source)
             since, exp, old_severity = old["since"], old["exp"], old["severity"] or severity
@@ -1581,6 +1585,10 @@ def trivyignore_problems(text, today=None, base=None):
         for key, old in auto_records(base).items():
             name = f"{key[0]} ({key[1]})"
             now = new.get(key)
+            if now is None and key[1] == ANY_PKG:
+                # an older entry without pkg: may come back as entries per package - with the same dates
+                same_cve = [r for (cve, _pkg), r in new.items() if cve == key[0]]
+                now = min(same_cve, key=lambda r: (r["since"] != old["since"], r["exp"]), default=None)
             if now is None:
                 if today <= old["exp"] + dt.timedelta(days=HISTORY_DAYS):
                     problems.append(
