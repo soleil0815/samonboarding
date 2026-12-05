@@ -326,5 +326,57 @@ class OffboardStoreTests(unittest.TestCase):
                     self.assertEqual(conn.execute("PRAGMA secure_delete").fetchone()[0], 1)
 
 
+@unittest.skipIf(os.name != "posix" or not shutil.which("sh"), "nur unter Linux mit sh")
+class HealthcheckProxyTests(unittest.TestCase):
+    """Code audit 2026-12: a proxy from .env (HTTPS_PROXY) must not make the local health check fail."""
+
+    def test_health_check_ignores_proxy_variables(self):
+        import http.server
+        import ssl
+        import threading
+
+        from samonboarding import tls
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cert, key = Path(tmp) / "c.pem", Path(tmp) / "k.pem"
+            tls.generate_self_signed(str(cert), str(key), names=["localhost"])
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def do_GET(self):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"{}")
+
+                def log_message(self, *args):
+                    pass
+
+            server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(str(cert), str(key))
+            server.socket = ctx.wrap_socket(server.socket, server_side=True)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                bin_dir = Path(tmp) / "bin"
+                bin_dir.mkdir()
+                log = bin_dir / "calls.log"
+                for name in ("python", "setpriv"):
+                    tool = bin_dir / name
+                    tool.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{log}"\n', encoding="utf-8")
+                    tool.chmod(0o755)
+                port = str(server.server_address[1])
+                env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}", HTTPS_PORT=port)
+                entry = Path(_paths.ROOT) / "docker-entrypoint.sh"
+                subprocess.run(["sh", str(entry), "healthcheck"], env=env, check=True, capture_output=True)
+                lines = log.read_text(encoding="utf-8").splitlines()
+                code = lines[lines.index("-c") + 1]
+                proxy = dict(os.environ, HTTPS_PROXY="http://127.0.0.1:9", https_proxy="http://127.0.0.1:9")
+                proxy.pop("NO_PROXY", None)
+                proxy.pop("no_proxy", None)
+                done = subprocess.run([sys.executable, "-I", "-c", code], env=proxy, capture_output=True, text=True)
+                self.assertEqual(done.returncode, 0, done.stderr)
+            finally:
+                server.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()

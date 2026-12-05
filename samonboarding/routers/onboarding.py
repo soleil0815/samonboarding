@@ -41,6 +41,7 @@ from ..naming import (
     valid_mail,
     valid_person_name,
 )
+from ..permissions import is_admin
 from ..protection import privileged_group, read_sids
 from ..sessions import get_current_user
 from ..storage import load_json
@@ -292,7 +293,7 @@ def execute_onboard(data: OnboardModel, background: BackgroundTasks, user: dict 
                 if val is not None:
                     attributes[attr] = val
 
-            if user.get("role") != "Administrator":
+            if not is_admin(user):
                 # Code audit 2026-11b: an operator must not get a new account into a privileged group via a template
                 # (user management refuses the same group) - checked before anything is created
                 for group_dn in tmpl.get("groups", []):

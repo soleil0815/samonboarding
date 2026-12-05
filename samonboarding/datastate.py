@@ -82,13 +82,22 @@ def backup(data_dir, version, now=None, keep=KEEP_BACKUPS):
     name = f"vor-{version}-{now.strftime('%Y%m%d-%H%M%S')}.tar.gz"
     target = target_dir / name
     tmp = target_dir / (name + ".tmp")
-    with tarfile.open(tmp, "w:gz") as tar:
-        for item in sorted(data_dir.iterdir()):
-            if item.name in (BACKUP_DIR_NAME, ".schreibtest", PENDING_NAME):
-                continue
-            tar.add(item, arcname=item.name)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, target)
+    # Code audit 2026-12: a half-written copy (disk full ...) holds the same data as a backup (SMTP password, reports)
+    # but no retention ever removed it - remove it on failure, and leftovers of earlier attempts as well
+    for stale in target_dir.glob("vor-*.tar.gz.tmp"):
+        if stale.is_file() and not stale.is_symlink():
+            stale.unlink()
+    try:
+        with tarfile.open(tmp, "w:gz") as tar:
+            for item in sorted(data_dir.iterdir()):
+                if item.name in (BACKUP_DIR_NAME, ".schreibtest", PENDING_NAME):
+                    continue
+                tar.add(item, arcname=item.name)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     backups = sorted((p for p in target_dir.iterdir() if _BACKUP_RE.match(p.name)), key=lambda p: p.name[-22:])
     for old in backups[:-keep] if keep > 0 else []:
         old.unlink()

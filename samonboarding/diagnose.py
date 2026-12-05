@@ -353,10 +353,14 @@ def learn_known_values(anon, user=None):
     # actors and targets of the reports: user names, DNs and object names that occur in the log
     try:
         with _read_db(config.REPORTS_DB_FILE) as conn:
-            rows = conn.execute("SELECT DISTINCT actor, target FROM audit LIMIT 5000").fetchall() if conn else []
+            # code audit 2026-12: the NEWEST names first - the package contains the newest log lines, and with an
+            # unordered LIMIT a busy installation only learned the oldest names
+            sql = "SELECT actor, target FROM audit GROUP BY actor, target ORDER BY MAX(id) DESC LIMIT 5000"
+            rows = conn.execute(sql).fetchall() if conn else []
             # account names that only the details name (e.g. the accounts of a batch deletion)
             sql = (
-                "SELECT DISTINCT details FROM audit WHERE details LIKE ? OR details LIKE ? OR details LIKE ? LIMIT 5000"
+                "SELECT details FROM audit WHERE details LIKE ? OR details LIKE ? OR details LIKE ? "
+                "GROUP BY details ORDER BY MAX(id) DESC LIMIT 5000"
             )
             details = conn.execute(sql, ('%"sam"%', '%"accounts"%', '%"name"%')).fetchall() if conn else []
         for r in rows:

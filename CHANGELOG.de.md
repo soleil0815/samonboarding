@@ -7,6 +7,25 @@ Update auf dem Server: `sudo sh update.sh` oder `docker compose pull && docker c
 
 Einträge, die mit „Sicherheit:“ oder „Behoben:“ beginnen, werden in der Oberfläche entsprechend markiert.
 
+## 2.11.2 – 2026-12-05
+Code-Audit 2026-12 (voller Audit, wie an jedem 3. des Monats).
+- Sicherheit: `update.sh --restore` liest Dateinamen in `data/` nicht mehr als Optionen von `tar` – eine dort vom Programmbenutzer abgelegte Datei konnte sonst beim Wiederherstellen Befehle als root auf dem Host ausführen.
+- Sicherheit: `update.sh` startet keine Version vor 2.0 mit der aktuellen `docker-compose.yml` (auch nicht, wenn sie in der `.env` steht oder bei einer Wiederherstellung) – solche Images haben kein Startskript und würden als root laufen.
+- Sicherheit: `update.sh --cleanup` arbeitet nur in einem SAMONBOARDING-Installationsordner (`docker-compose.yml` des Programms und `data/`) – in einen anderen Ordner kopiert, konnte es sonst dort Dateien wie `scripts/`, `.git` oder `README.md` löschen.
+- Sicherheit: Wer im AD aus den Admin-Gruppen entfernt wird, verliert innerhalb von 5 Minuten jetzt auch die Administrator-Rechte auf Seiten, die für Administratoren nur Grenzen lockern (feste Template-Passwörter, Wiederherstellen ohne OU-Grenzen, geschützte Konten) – bisher prüften nur die reinen Admin-Seiten die Rolle erneut.
+- Sicherheit: Ein Konten-Operator bekommt die Vorschau einer Wiederherstellung nicht mehr für Einträge, die ihm die Liste nicht zeigt (Namen, Gruppen, wer offgeboardet hat).
+- Sicherheit: Schreibende Anfragen werden nur von der eigenen HTTPS-Adresse angenommen – eine Seite auf `http://` mit demselben Servernamen wird jetzt ebenfalls abgewiesen (außer `ALLOW_HTTP` für die Entwicklung).
+- Sicherheit: Überlange Benutzernamen oder Passwörter bei der Anmeldung werden sofort abgewiesen; bisher schrieb jeder Versuch mit einem neuen riesigen Namen Megabytes in die Berichtsdatenbank.
+- Behoben: Das Löschen nimmt nie einen Ordner, der selbst ein eingetragener Basispfad ist oder einen enthält (Basispfade ineinander, z. B. `\\fs01\home$` und `\\fs01\home$\azubis`) – darin liegen Ordner anderer Personen.
+- Behoben: Das Löschen lehnt einen Ordner ab, der jetzt mehr Dateien oder Ordner enthält als bei der Simulation – gelöscht wird nie mehr als angezeigt.
+- Behoben: Offboarding in eine OU für offgeboardete Konten, die es nicht mehr gibt (in RSAT umbenannt oder gelöscht), ändert nichts – bisher wurde das Konto deaktiviert und verlor seine Gruppen, blieb aber, wo es war.
+- Behoben: Die Mail zum Passwort-Reset sagt „Ja“ zu Entsperren und „Änderung bei Login“ nur, wenn es wirklich geklappt hat, und nennt die Probleme. Die Mail zur Wiederherstellung nennt nur die wirklich zugewiesenen Gruppen; der Bericht nennt die Gruppen, die Administratoren überlassen bleiben.
+- Behoben: Die Zustandsprüfung des Containers beachtet keine Proxy-Einstellungen aus der `.env` (`HTTPS_PROXY`) mehr – bisher blieb der Container „unhealthy“ und `update.sh` nahm jedes Update zurück.
+- Behoben: Das anonyme Diagnosepaket ersetzt auch bei mehr als 5000 Berichtseinträgen die neuesten Kontonamen.
+- Behoben: Eine fehlgeschlagene Sicherung vor einem Versionswechsel hinterlässt keine halb geschriebene Kopie von `data/` mehr in `data/backups`.
+- Behoben: Die Signatur aller Benachrichtigungs-Mails zeigt den installierten Stand samt Sicherheitsupdate (z. B. *v2.11.1-s1*).
+- Behoben: Fehlgeschlagenes Speichern und Testen erscheint als rote Fehlermeldung, die stehen bleibt – bisher sahen viele wie grüne Erfolgsmeldungen aus und verschwanden. Ein Doppelklick auf „Template speichern“ legt das Template nicht mehr zweimal an; ein Template mit Zufallspasswörtern speichert kein ausgedachtes festes Passwort mehr, und ein neues Template übernimmt nicht das feste Passwort des zuvor bearbeiteten. Ein Template mit festem Passwort braucht eines (Speichern eines Templates mit Zufallspasswort entfernt ein altes, ungenutztes). Fehlende englische Texte ergänzt; die Löschen-Seite sagt „1 Konto“ statt „1 Konten“.
+
 ## 2.11.1 – 2026-11-27
 - Behoben: Nach einem Sicherheitsupdate zeigte die Oberfläche nur die Programmversion (z. B. *v2.11.0*). Jetzt steht dort der installierte Stand samt Sicherheitsupdate – *v2.11.0-s1* – neben dem Namen, auf der Anmeldeseite, im Browser-Tab, in der Startmeldung des Protokolls und in der Test-Mail. In der schmalen Menüleiste rutscht die Version unter den Namen, statt abgeschnitten zu werden.
 

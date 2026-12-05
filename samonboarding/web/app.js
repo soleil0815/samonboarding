@@ -815,8 +815,9 @@ async function performLogin() {
         checkNews();
         await refreshAllLdapData();
     } else { 
-        const err = await res.json();
-        alert(err.detail || "Login fehlgeschlagen."); 
+        // e.g. a reverse proxy answering with an HTML error page: still show a message
+        const err = await res.json().catch(() => ({}));
+        alert(detailText(err.detail) || "Login fehlgeschlagen.", 'error');
     }
 }
 
@@ -862,7 +863,7 @@ async function saveSmtpConfig() {
         alert("SMTP-Einstellungen erfolgreich gespeichert!");
     } else {
         const err = await res.json();
-        alert(err.detail || "Fehler beim Speichern der SMTP-Einstellungen.");
+        alert(err.detail || "Fehler beim Speichern der SMTP-Einstellungen.", 'error');
     }
 }
 
@@ -925,7 +926,7 @@ async function saveExchangeConfig() {
         alert("Exchange-Einstellungen gespeichert!");
         await loadExchangeConfig();
     } else {
-        alert(result.detail || "Fehler beim Speichern.");
+        alert(result.detail || "Fehler beim Speichern.", 'error');
     }
 }
 
@@ -999,7 +1000,7 @@ async function saveOffboardingConfig() {
         await refreshAllLdapData();
     } else {
         const err = await res.json();
-        alert(err.detail || "Fehler beim Speichern der Konfiguration.");
+        alert(err.detail || "Fehler beim Speichern der Konfiguration.", 'error');
     }
 }
 
@@ -1027,7 +1028,7 @@ async function savePwdResetConfig() {
         await refreshAllLdapData();
     } else {
         const err = await res.json();
-        alert(err.detail || "Fehler beim Speichern der Konfiguration.");
+        alert(err.detail || "Fehler beim Speichern der Konfiguration.", 'error');
     }
 }
 
@@ -1071,7 +1072,7 @@ async function saveUserMgmtConfig() {
         await refreshAllLdapData();
     } else {
         const err = await res.json();
-        alert(err.detail || "Fehler beim Speichern.");
+        alert(err.detail || "Fehler beim Speichern.", 'error');
     }
 }
 
@@ -1186,7 +1187,7 @@ async function submitMoveUser() {
         alert(result.message || "Benutzer erfolgreich verschoben!");
         await refreshAllLdapData();
     } else {
-        alert(result.detail || "Fehler beim Verschieben.");
+        alert(result.detail || "Fehler beim Verschieben.", 'error');
     }
 }
 
@@ -1245,7 +1246,7 @@ async function _submitUpdateUserGroups() {
         alert(result.message || "Gruppen erfolgreich aktualisiert!");
         await refreshAllLdapData();
     } else {
-        alert(result.detail || "Fehler beim Aktualisieren der Gruppen.");
+        alert(result.detail || "Fehler beim Aktualisieren der Gruppen.", 'error');
     }
 }
 
@@ -1322,7 +1323,7 @@ async function _executeOffboardBatch() {
         return;
     }
     if(!res.ok) {
-        alert(result.detail || "Fehler beim Offboarding.");
+        alert(result.detail || "Fehler beim Offboarding.", 'error');
         updateOffboardSelection();
         return;
     }
@@ -1649,7 +1650,7 @@ async function executeRestore() {
     }
     if(!res.ok) {
         btn.disabled = false;
-        alert(data.detail || 'Fehler beim Wiederherstellen.');
+        alert(data.detail || 'Fehler beim Wiederherstellen.', 'error');
         return;
     }
     closeRestore();
@@ -1664,7 +1665,7 @@ async function dismissRecord(id) {
     if(!confirm(`Eintrag für ${r ? (r.name || r.sam) : 'dieses Konto'} verwerfen?\n\nDas Konto selbst wird nicht verändert. Es lässt sich danach nur noch von Hand wiederherstellen.`)) return;
     const res = await fetch(`/api/offboarding/records/${Number(id)}/dismiss`, { method: 'POST' });
     const data = await res.json();
-    if(!res.ok) { alert(data.detail || 'Fehler beim Verwerfen.'); return; }
+    if(!res.ok) { alert(data.detail || 'Fehler beim Verwerfen.', 'error'); return; }
     alert('Eintrag verworfen.');
     await loadOffboardRecords();
 }
@@ -1874,7 +1875,7 @@ async function _submitPwdReset() {
 
         await refreshAllLdapData();
     } else {
-        alert(result.detail || "Fehler beim Zurücksetzen des Passworts.");
+        alert(result.detail || "Fehler beim Zurücksetzen des Passworts.", 'error');
     }
 }
 
@@ -1888,7 +1889,7 @@ async function _executeOffboard(userDn, samName) {
         alert(result.message || "Offboarding erfolgreich durchgeführt!");
         await refreshAllLdapData();
     } else {
-        alert(result.detail || "Fehler beim Offboarding.");
+        alert(result.detail || "Fehler beim Offboarding.", 'error');
     }
 }
 
@@ -1899,7 +1900,7 @@ async function testSmtpConfig() {
     if(res.ok) {
         alert(result.message || "Test-Mail erfolgreich gesendet!");
     } else {
-        alert(result.detail || "Fehler beim Senden der Test-Mail.");
+        alert(result.detail || "Fehler beim Senden der Test-Mail.", 'error');
     }
 }
 
@@ -2759,7 +2760,7 @@ async function saveDeletionConfig() {
         await refreshAllLdapData();
     } else {
         const err = await res.json();
-        alert(err.detail || "Fehler beim Speichern der Konfiguration.");
+        alert(err.detail || "Fehler beim Speichern der Konfiguration.", 'error');
     }
 }
 
@@ -2830,7 +2831,7 @@ function toggleSelectAllDeletion(on) {
 
 function renderDeletionTable(users, warning) {
     const tbody = document.getElementById('del-user-list');
-    document.getElementById('del-count').textContent = users.length + ' Konten';
+    document.getElementById('del-count').textContent = accountsText(users.length);
     if(users.length === 0) {
         tbody.innerHTML = `<tr><td colspan="5" class="p-6 text-center text-slate-500 italic">${esc(warning || 'Keine Konten gefunden.')}</td></tr>`;
         return;
@@ -3028,7 +3029,7 @@ async function _executeBatch() {
         const pw = document.getElementById('del-batch-pw');
         pw.value = ''; pw.focus();
         onDelBatchInput();
-        alert(data.detail || 'Das Passwort ist falsch.');
+        alert(data.detail || 'Das Passwort ist falsch.', 'error');
         return;
     }
     delBatchPlan = null;
@@ -3158,7 +3159,7 @@ async function executeDeletion() {
         const pw = document.getElementById('del-confirm-pw');
         if(pw) { pw.value = ''; pw.focus(); }
         onDelConfirmInput();
-        alert(data.detail || 'Das Passwort ist falsch.');
+        alert(data.detail || 'Das Passwort ist falsch.', 'error');
         return;
     }
     delPlan = null;
@@ -3702,7 +3703,7 @@ function openTemplateModal(id) {
         document.getElementById('tpl-ou').value = item.ouDn || '';
         document.getElementById('tpl-pwd-mode').value = item.pwdMode || 'random';
         document.getElementById('tpl-mail-mode').value = MAIL_MODES.includes(item.mailMode) ? item.mailMode : 'required';
-        document.getElementById('tpl-static-pwd').value = item.staticPwd || 'Willkommen2026!';
+        document.getElementById('tpl-static-pwd').value = item.staticPwd || '';
         document.getElementById('tpl-force-change').checked = item.forceChange !== false;
         document.getElementById('tpl-never-expire').checked = item.pwdNeverExpires === true;
         
@@ -3751,6 +3752,7 @@ function openTemplateModal(id) {
         document.getElementById('tpl-ou').value = "";
         document.getElementById('tpl-pwd-mode').value = "random";
         document.getElementById('tpl-mail-mode').value = "required";
+        document.getElementById('tpl-static-pwd').value = "";  // never the password of the template edited before
         document.getElementById('tpl-force-change').checked = true;
         document.getElementById('tpl-never-expire').checked = false;
         
@@ -3768,7 +3770,10 @@ function openTemplateModal(id) {
 
 function closeTemplateModal() { document.getElementById('template-modal').classList.add('hidden'); }
 
-async function saveTemplateFromModal() {
+// A double click must not save the same new template twice
+function saveTemplateFromModal() { return guarded('template-save', _saveTemplateFromModal); }
+
+async function _saveTemplateFromModal() {
     try {
         const idVal = document.getElementById('tpl-edit-id').value;
         const groups = adTreeGetSelected('tpl-groups');
@@ -3785,7 +3790,8 @@ async function saveTemplateFromModal() {
             ouDn: getVal('tpl-ou'),
             pwdMode: getVal('tpl-pwd-mode'),
             mailMode: getVal('tpl-mail-mode'),
-            staticPwd: getVal('tpl-static-pwd'),
+            // only a template with a static password keeps one (no known password in templates.json otherwise)
+            staticPwd: getVal('tpl-pwd-mode') === 'static' ? getVal('tpl-static-pwd') : '',
             forceChange: document.getElementById('tpl-force-change') ? document.getElementById('tpl-force-change').checked : true,
             pwdNeverExpires: document.getElementById('tpl-never-expire') ? document.getElementById('tpl-never-expire').checked : false,
             initials: getVal('tpl-initials'),

@@ -146,7 +146,7 @@ class ComposeVersionTests(unittest.TestCase):
         auth = (ROOT / "samonboarding" / "routers" / "auth.py").read_text(encoding="utf-8")
         block = auth[auth.index('@router.get("/api/host-notices")') :][:500]
         self.assertIn("Depends(get_current_user)", block)
-        self.assertIn('user.get("role") != "Administrator"', block)
+        self.assertIn("if not is_admin(user):", block)  # with the live role re-check (code audit 2026-12)
         html = _paths.web_source()
         self.assertIn('id="host-notice"', html)
         self.assertIn("fetch('/api/host-notices')", html)

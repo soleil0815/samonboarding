@@ -472,6 +472,50 @@ class UpdateShTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(["pull", f"{REPO}:2.0"], self.state()["calls"])
 
+    # --- Code audit 2026-12 ------------------------------------------------------------------------------------------
+    def test_restore_file_names_in_data_are_never_tar_options(self):
+        data = self.dir / "data"
+        marker = Path(self.tmp.name) / "ran"
+        (data / "s.sh").write_text(f"touch {marker}\n", encoding="utf-8")
+        (data / "--checkpoint=1").write_text("", encoding="utf-8")
+        (data / "--checkpoint-action=exec=sh s.sh").write_text("", encoding="utf-8")
+        good = self.make_backup("vor-2.0.0-20260101-000000.tar.gz", {"config.json": "neu"})
+        done = self.run_update("--restore", f"data/backups/{good.name}", "-y")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertFalse(marker.exists())  # the file names were saved as files, not run as tar options
+        self.assertEqual((data / "config.json").read_text(encoding="utf-8"), "neu")
+
+    def test_cleanup_outside_an_installation_deletes_nothing(self):
+        (self.dir / "docker-compose.yml").write_text("services:\n  other:\n    image: nginx\n", encoding="utf-8")
+        for name in ("scripts/backup-my-nas.sh", "README.md", ".git/HEAD"):
+            path = self.dir / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x", encoding="utf-8")
+        done = self.run_update("--cleanup", "-y")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("not a SAMONBOARDING installation", done.stderr)
+        for name in ("scripts/backup-my-nas.sh", "README.md", ".git/HEAD"):
+            self.assertTrue((self.dir / name).exists(), name)
+
+    def test_versions_before_2_are_refused(self):
+        for version in ("1.48.1", "1.48", "0.9"):
+            done = self.run_update("--version", version, "-y")
+            self.assertNotEqual(done.returncode, 0, version)
+            self.assertIn("before 2.0", done.stderr)
+        self.assertNotIn("SAMONBOARDING_VERSION=1", self.env_text())
+        # also a version already in .env (set by hand), and for a restore
+        (self.dir / ".env").write_text("AD_DOMAIN=firma.local\nSAMONBOARDING_VERSION=1.48.1\n", encoding="utf-8")
+        done = self.run_update("-y")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("before 2.0", done.stderr)
+        good = self.make_backup("vor-2.0.0-20260101-000000.tar.gz", {"config.json": "neu"})
+        done = self.run_update("--restore", f"data/backups/{good.name}", "-y")
+        self.assertIn("before 2.0", done.stderr)
+        self.assertEqual((self.dir / "data" / "config.json").read_text(encoding="utf-8"), "{}")  # nothing restored
+        # with the old docker-compose.yml of 1.x (no start script needed: the image starts as its user) it is allowed
+        (self.dir / "docker-compose.yml").write_text(COMPOSE_V1, encoding="utf-8")
+        self.assertNotIn("before 2.0", self.run_update("-y").stderr)
+
     def test_cleanup_without_leftovers(self):
         done = self.run_update("--cleanup", "-y")
         self.assertEqual(done.returncode, 0)

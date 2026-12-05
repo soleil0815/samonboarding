@@ -221,13 +221,23 @@ def list_records(user: dict = Depends(get_current_user)):
 def preview_restore(record_id: int, targetOu: str = "", user: dict = Depends(get_current_user)):
     rec = _record_or_404(record_id)
     off_cfg = load_json(OFFBOARDING_CONFIG_FILE, default_offboarding_config)
+    admin = is_admin(user)
+    _require_visible(rec, off_cfg, admin)
     with ad_session(user) as conn:
-        admin = is_admin(user)
         plan = build_plan(conn, rec, off_cfg, targetOu or None, admin, None if admin else operator_group_scope())
         return {"status": "success", **_public(plan)}
 
 
-def _mail(background, user, plan, warnings):
+def _require_visible(rec, off_cfg, admin):
+    """Code audit 2026-12: an entry the list hides from an operator is also not shown in the preview (names, groups
+    and who offboarded it) - the same 404 as for an unknown entry."""
+    if not admin and not operator_may_see(rec, off_cfg):
+        raise HTTPException(
+            status_code=404, detail="Kein offener Eintrag gefunden (bereits wiederhergestellt oder verworfen)."
+        )
+
+
+def _mail(background, user, plan, warnings, added):
     smtp_cfg = load_json(SMTP_CONFIG_FILE, default_smtp_config)
     if not (smtp_cfg.get("notifyOffboarding", False) and user.get("email")):
         return
@@ -239,7 +249,7 @@ def _mail(background, user, plan, warnings):
         [
             ("Mitarbeiter:", f"{plan['name']} ({plan['sam']})", "bold"),
             ("OU:", plan["targetOu"], "mono"),
-            ("Gruppen:", ", ".join(g["name"] for g in plan["groups"] if g["status"] != "missing") or "Keine", "mono"),
+            ("Gruppen:", ", ".join(added) or "Keine", "mono"),
             *([("Hinweise:", "; ".join(warnings), "bad")] if warnings else []),
         ],
     )
@@ -257,6 +267,7 @@ def restore_account(
     record_id: int, data: RestoreModel, background: BackgroundTasks, user: dict = Depends(get_current_user)
 ):
     rec = _record_or_404(record_id)
+    _require_visible(rec, load_json(OFFBOARDING_CONFIG_FILE, default_offboarding_config), is_admin(user))
     if not offboard_store.claim(record_id):
         raise HTTPException(status_code=409, detail="Dieses Konto wird gerade schon wiederhergestellt.")
     off_cfg = load_json(OFFBOARDING_CONFIG_FILE, default_offboarding_config)
@@ -313,7 +324,8 @@ def restore_account(
                         conn.modify(dn, {"userAccountControl": [(ldap3.MODIFY_REPLACE, [uac & ~2])]}),
                         "Konto aktivieren",
                     )
-            info.update(dn=dn, groupsAdded=added, groupsFailed=failed)
+            skipped = [g["name"] for g in plan["groups"] if g["status"] == "outside"]
+            info.update(dn=dn, groupsAdded=added, groupsFailed=failed, groupsSkipped=skipped)
         done = True
     finally:
         if done:
@@ -321,7 +333,7 @@ def restore_account(
         else:
             offboard_store.release(record_id)
 
-    _mail(background, user, plan, warnings)
+    _mail(background, user, plan, warnings, added)
     message = f"{plan['name'] or plan['sam']} wurde wiederhergestellt"
     message += " und ist wieder aktiv." if plan["enable"] else "."
     return {"status": "success", "message": message, "dn": dn, "groupsAdded": added, "warnings": warnings}

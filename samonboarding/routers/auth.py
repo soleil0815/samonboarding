@@ -13,7 +13,7 @@ from ..config import CONFIG_FILE, SESSION_IDLE_SECONDS, default_config
 from ..dn import base_dn
 from ..ldap_client import detect_directory, directory_info, ldap_connection
 from ..models import LoginModel
-from ..permissions import check_user_role
+from ..permissions import check_user_role, is_admin
 from ..sessions import (
     create_session,
     drop_session,
@@ -40,7 +40,7 @@ def get_public_config():
 @router.get("/api/host-notices")
 def get_host_notices(user: dict = Depends(get_current_user)):
     """Operational notices (administrators only): an outdated docker-compose.yml, a newer version."""
-    if user.get("role") != "Administrator":
+    if not is_admin(user):
         return {"notices": []}
     notices = []
     compose = datastate.compose_notice()
@@ -89,6 +89,10 @@ def bind_error_message(reason):
     return "LDAP-Anmeldung fehlgeschlagen. Details stehen im Protokoll."
 
 
+MAX_LOGIN_NAME = 256  # user principal name or DOMAIN\\user
+MAX_LOGIN_PASSWORD = 512  # AD passwords have at most 256 characters
+
+
 @router.post("/api/login")
 def login(credentials: LoginModel, request: Request, response: Response):
     cfg = load_json(CONFIG_FILE, default_config)
@@ -98,6 +102,10 @@ def login(credentials: LoginModel, request: Request, response: Response):
 
     if not clean_user or not credentials.password:
         raise HTTPException(status_code=401, detail="Benutzername und Passwort sind erforderlich.")
+    # Code audit 2026-12: without a limit, every attempt with a new, huge name wrote megabytes into the report
+    # database and the throttle table (a new name = a new counter). Real names and passwords are far shorter.
+    if len(typed) > MAX_LOGIN_NAME or len(credentials.password) > MAX_LOGIN_PASSWORD:
+        raise HTTPException(status_code=401, detail="Benutzername oder Passwort ist zu lang.")
 
     key = throttle_key(request, clean_user)
     attempt = throttle_check(key)

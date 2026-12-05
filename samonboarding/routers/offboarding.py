@@ -145,6 +145,14 @@ def offboard_account(user, off_cfg, user_dn):
                 info["protected"] = reason
                 raise HTTPException(status_code=403, detail=protected_message(reason, "offgeboardet"))
 
+            # Code audit 2026-12: the target OU must exist (renamed or deleted in RSAT?) - otherwise the account would
+            # be disabled and lose its groups, but stay where it is
+            if not get_object(conn, target_ou, ["objectClass"], "(objectClass=*)"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Die Ziel-OU für offgeboardete Konten gibt es im AD nicht mehr - bitte in den Einstellungen "
+                    "anpassen. Es wurde nichts verändert.",
+                )
             # Check beforehand whether the move can succeed: if the target OU already holds an object with the same
             # name (e.g. a namesake), change nothing - otherwise the account would be left half offboarded
             new_dn = split_dn(user_dn)[0] + "," + target_ou

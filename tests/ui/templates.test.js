@@ -3,8 +3,8 @@ const src = require('./load_script.js');
 const els = {};
 const el = id => els[id] || (els[id] = {id, innerHTML:'', textContent:'', value:'', checked:false, disabled:false, classList:{add(){},remove(){},toggle(){}}, style:{}});
 const doc = {getElementById: el, querySelectorAll: () => [], addEventListener(){}};
-let body;
-const fetchStub = async (u, o) => { if(o && o.method==='POST' && u==='/api/templates') body = JSON.parse(o.body); return {ok:true, json: async()=>[]}; };
+let body, posts = 0;
+const fetchStub = async (u, o) => { if(o && o.method==='POST' && u==='/api/templates') { posts++; body = JSON.parse(o.body); } return {ok:true, json: async()=>[]}; };
 const f = new Function('document','window','navigator','alert','fetch', src.replace(/document\.addEventListener\("DOMContentLoaded"[\s\S]*?\}\);\s*\n/, '') + `
 return {setHomeDriveForm, toggleHomeMode, saveTemplateFromModal, openTemplateModal, setRole:r=>{currentUserRole=r}, setT:t=>{templates=t}, stub:()=>{adTreeGetSelected=()=>[]; adTreeSetSelected=()=>{}; togglePwdMode=()=>{};}};`);
 (async () => {
@@ -34,5 +34,20 @@ return {setHomeDriveForm, toggleHomeMode, saveTemplateFromModal, openTemplateMod
   api.openTemplateModal(null);
   console.assert(els['tpl-homedir'].value === '' && els['tpl-home-mode-local'].checked, 'Neu: leer');
   console.assert(els['tpl-home-create'].checked === false, 'Neu: createHomeFolder aus');
+  // Code audit 2026-12: no made-up static password, nothing carried over, no double save
+  els['tpl-static-pwd'].value = 'Vom-letzten-Template-1';
+  api.openTemplateModal(1);
+  console.assert(els['tpl-static-pwd'].value === '', 'Bearbeiten: kein vorgegebenes Standardpasswort');
+  els['tpl-static-pwd'].value = 'Vom-letzten-Template-1';
+  api.openTemplateModal(null);
+  console.assert(els['tpl-static-pwd'].value === '', 'Neu: Standardpasswort des vorigen Templates nicht übernommen');
+  els['tpl-name'].value = 'T'; els['tpl-pwd-mode'].value = 'random'; els['tpl-static-pwd'].value = 'Geheim-1';
+  posts = 0;
+  await Promise.all([api.saveTemplateFromModal(), api.saveTemplateFromModal()]);
+  console.assert(posts === 1, 'Doppelklick speichert nur einmal: ' + posts);
+  console.assert(body.staticPwd === '', 'Zufallspasswort: kein Standardpasswort gespeichert');
+  els['tpl-pwd-mode'].value = 'static';
+  await api.saveTemplateFromModal();
+  console.assert(body.staticPwd === 'Geheim-1', 'Festes Passwort wird gespeichert');
   console.log('Template-UI-Tests fertig');
 })();

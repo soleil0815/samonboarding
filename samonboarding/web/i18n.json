@@ -1000,7 +1000,12 @@
   "Löschvorgang wird gestartet …": "Starting deletion …",
   "Löschvorgang läuft auf dem Server:": "Deletion running on the server:",
   "Sie können die Seite verlassen; das Ergebnis erscheint hier und per E-Mail (falls eingerichtet).": "You may leave the page; the result appears here and by email (if set up).",
-  "Ergebnis ausblenden": "Hide result"
+  "Ergebnis ausblenden": "Hide result",
+  "Login fehlgeschlagen.": "Sign-in failed.",
+  "Benutzername oder Passwort ist zu lang.": "User name or password is too long.",
+  "Die Ziel-OU für offgeboardete Konten gibt es im AD nicht mehr - bitte in den Einstellungen anpassen. Es wurde nichts verändert.": "The target OU for offboarded accounts no longer exists in AD - please adjust it in the settings. Nothing was changed.",
+  "Ist selbst ein Basispfad oder enthält einen - enthält die Ordner anderer Konten.": "Is itself a base path or contains one - it holds the folders of other accounts.",
+  "Bitte ein Standardpasswort angeben (Passwort-Modus „Festes Standardpasswort“).": "Please enter a default password (password mode “Fixed default password”)."
  },
  "patterns": [
   [
@@ -1858,6 +1863,14 @@
   [
    "Besitz übernommen: {0}×",
    "Ownership taken: {0}×"
+  ],
+  [
+   "+{0} weitere",
+   "+{0} more"
+  ],
+  [
+   "{0}: enthält jetzt mehr als bei der Simulation ({1} statt {2} Dateien, {3} statt {4} Ordner)",
+   "{0}: now contains more than at the simulation ({1} instead of {2} files, {3} instead of {4} folders)"
   ]
  ]
 }

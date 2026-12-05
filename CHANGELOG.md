@@ -7,6 +7,25 @@ Update on the server: `sudo sh update.sh` or `docker compose pull && docker comp
 
 Entries starting with "Security:" or "Fixed:" are marked accordingly in the interface.
 
+## 2.11.2 – 2026-12-05
+Code audit 2026-12 (full audit, as on the 3rd of every month).
+- Security: `update.sh --restore` no longer reads file names in `data/` as options of `tar` – a file planted there by the program's user could otherwise run commands as root on the host while restoring.
+- Security: `update.sh` refuses to start a version before 2.0 with the current `docker-compose.yml` (also when it is set in `.env` or for a restore) – such images have no start script and would run as root.
+- Security: `update.sh --cleanup` only works in a SAMONBOARDING installation folder (`docker-compose.yml` of the program and `data/`) – copied to another folder it could otherwise delete files there such as `scripts/`, `.git` or `README.md`.
+- Security: an administrator removed from the admin groups in the AD now also loses, within 5 minutes, the administrator privileges on pages that only relax limits for administrators (static template passwords, restore without OU limits, protected accounts) – before, only the pure admin pages re-checked the role.
+- Security: an Account Operator no longer gets the restore preview of an entry that the list hides from them (names, groups, who offboarded it).
+- Security: write requests are only accepted from the program's own HTTPS address – a page on `http://` with the same server name is now refused as well (`ALLOW_HTTP` for development excepted).
+- Security: overlong user names or passwords at sign-in are refused right away; before, each attempt with a new huge name wrote megabytes into the report database.
+- Fixed: deleting never takes a folder that is itself a configured base path or contains one (base paths inside each other, e.g. `\\fs01\home$` and `\\fs01\home$\azubis`) – such a folder holds other people's folders.
+- Fixed: deleting refuses a folder that now contains more files or folders than at the simulation – never more is deleted than was shown.
+- Fixed: offboarding into an OU for offboarded accounts that no longer exists (renamed or deleted in RSAT) changes nothing – before, the account was disabled and lost its groups but stayed where it was.
+- Fixed: the password-reset mail says "Yes" for unlocking and "change at next logon" only if that really worked, and lists the problems. The restore mail lists only the groups really assigned; the report names the groups left for administrators.
+- Fixed: the health check of the container ignores proxy settings from `.env` (`HTTPS_PROXY`) – before, the container stayed "unhealthy" and `update.sh` rolled every update back.
+- Fixed: the anonymous diagnostic package replaces the newest account names even with more than 5000 report entries.
+- Fixed: a failed backup before a version change no longer leaves a half-written copy of `data/` in `data/backups`.
+- Fixed: the signature of all notification mails shows the installed release including the security update (e.g. *v2.11.1-s1*).
+- Fixed: failed saves and tests are shown as red error messages that stay – before, many looked like green success messages and disappeared. Saving a template twice by double click no longer creates it twice; a template with random passwords no longer stores a made-up static password, and a new template does not take over the static password of the one edited before. A template with a static password must have one (saving a random-password template removes an old, unused one). Missing English texts added; the delete page says "1 account" instead of "1 accounts".
+
 ## 2.11.1 – 2026-11-27
 - Fixed: after a security update the interface still showed only the program version (e.g. *v2.11.0*). It now shows the installed release including the security update – *v2.11.0-s1* – next to the name, on the sign-in page, in the browser tab, in the start message of the log and in the test mail. In the narrow menu bar the version moves below the name instead of being cut off.
 
