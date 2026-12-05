@@ -149,8 +149,11 @@ def tr(text, lang=None):
         return text
     if "\n" in text:
         return "\n".join(tr(line, "en") for line in text.split("\n"))
-    m = re.match(r"^(\s*)([\s\S]*?)(\s*)$", text)
-    if m is None:  # always matches; only for type checking
+    # leading/trailing whitespace without a regular expression (linear also for long runs of spaces)
+    core = text.strip()
+    if not core:
         return text
-    out = _core(m.group(2), 0)
-    return text if out is None else m.group(1) + out + m.group(3)
+    start = text.index(core[0])
+    lead, trail = text[:start], text[start + len(core) :]
+    out = _core(core, 0)
+    return text if out is None else lead + out + trail

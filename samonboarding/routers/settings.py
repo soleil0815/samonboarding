@@ -3,7 +3,6 @@
 """Settings (only administrators may write): SMTP, offboarding, password reset, user management."""
 
 import logging
-import re
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -52,7 +51,15 @@ def get_smtp_config(user: dict = Depends(get_current_user)):
     return safe_cfg
 
 
-SMTP_ADDRESS = re.compile(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+")
+_NOT_IN_ADDRESS = set(',;<>"@') | {chr(c) for c in range(33)}
+
+
+def valid_sender(address):
+    """One address 'name@domain' (no list, no display name); without a regular expression, linear in the length."""
+    if len(address) > 254 or address.count("@") != 1:
+        return False
+    local, domain = address.split("@")
+    return bool(local and domain) and not (set(local) | set(domain)) & _NOT_IN_ADDRESS
 
 
 def _smtp_from_form(data, current_cfg, sending=False):
@@ -70,7 +77,7 @@ def _smtp_from_form(data, current_cfg, sending=False):
     if sending or data.enabled:
         if not data.host.strip():
             raise HTTPException(status_code=400, detail="Bitte den SMTP-Server eintragen.")
-        if not SMTP_ADDRESS.fullmatch(data.fromEmail.strip()):
+        if not valid_sender(data.fromEmail.strip()):
             raise HTTPException(status_code=400, detail="Bitte eine gültige Absender-Adresse eintragen.")
 
     pwd = data.password

@@ -1078,7 +1078,15 @@
   "Die OU für offgeboardete Konten liegt in einer Quell-OU.": "The OU for offboarded accounts lies inside a source OU.",
   "Offgeboardete Konten erscheinen dann weiter in den Listen und können erneut offgeboardet werden. Bitte unter „Austritt“ eine OU außerhalb der Quell-OUs wählen.": "Offboarded accounts then still appear in the lists and can be offboarded again. Please choose an OU outside the source OUs under “Leaving”.",
   "Beim ersten Versuch wurde das Konto womöglich schon angelegt. Bitte in der Benutzerverwaltung prüfen und erst danach das Formular zurücksetzen und erneut senden.": "The account may already have been created by the first attempt. Please check user management first, then reset the form and send it again.",
-  "Server, Port, Verschlüsselung oder Benutzername wurden geändert - bitte das SMTP-Passwort neu eingeben.": "Server, port, encryption or user name were changed - please enter the SMTP password again."
+  "Server, Port, Verschlüsselung oder Benutzername wurden geändert - bitte das SMTP-Passwort neu eingeben.": "Server, port, encryption or user name were changed - please enter the SMTP password again.",
+  "Postfach konnte nicht angelegt werden (Ursache im Programmprotokoll unter „Berichte“). Das Konto wurde angelegt, das Postfach bitte in Exchange nachholen.": "The mailbox could not be created (cause in the program log under “Reports”). The account was created; please create the mailbox in Exchange.",
+  "Der Ordner existiert bereits.": "The folder already exists.",
+  "Zugriff verweigert.": "Access denied.",
+  "Der Ordner ist gesperrt.": "The folder is locked.",
+  "Anmeldung am Dateiserver fehlgeschlagen.": "Sign-in to the file server failed.",
+  "Dateiserver nicht erreichbar.": "File server not reachable.",
+  "Die Freigabe oder der übergeordnete Ordner existiert nicht.": "The share or the parent folder does not exist.",
+  "Ursache im Programmprotokoll unter „Berichte“.": "Cause in the program log under “Reports”."
  },
  "patterns": [
   [

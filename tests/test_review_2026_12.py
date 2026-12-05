@@ -53,5 +53,47 @@ class StoredSmtpPasswordTests(unittest.TestCase):
             self.assertEqual(ctx.exception.status_code, 400)
 
 
+class LinearCheckTests(unittest.TestCase):
+    """CodeQL: no regular expression with polynomial run time on user input (sender address, translator)."""
+
+    def test_sender_check_is_fast_and_correct(self):
+        import time
+
+        self.assertTrue(settings.valid_sender("it@firma.local"))
+        for bad in ("", "kein", "a@b@c", "it@test.local, x@y", "<it@firma.local>", "a b@c"):
+            self.assertFalse(settings.valid_sender(bad), bad)
+        start = time.monotonic()
+        self.assertFalse(settings.valid_sender("!" * 200_000))
+        self.assertLess(time.monotonic() - start, 0.5)
+
+    def test_translation_keeps_surrounding_whitespace(self):
+        import time
+
+        from samonboarding import i18n
+
+        self.assertEqual(i18n.tr("  Speichern \t", "en"), "  Save \t")
+        start = time.monotonic()
+        i18n.tr("Speichern" + " " * 100_000 + "x", "en")
+        self.assertLess(time.monotonic() - start, 2)
+
+
+class HomeFolderWarningTests(unittest.TestCase):
+    """The browser gets a fixed reason per kind of file-server error, the server's own text goes to the log."""
+
+    def test_fixed_reason(self):
+        from samonboarding.fileshare import FsError
+        from samonboarding.routers import onboarding
+
+        warnings = []
+        with (
+            mock.patch.object(onboarding, "make_backend", side_effect=FsError("denied", "STATUS_ACCESS_DENIED at x:1")),
+            self.assertLogs("samonboarding", "WARNING"),
+        ):
+            self.assertEqual(onboarding.create_home({}, "\\\\fs01\\home$\\tim", "S-1-5-21-1", warnings), "failed")
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("Zugriff verweigert.", warnings[0])
+        self.assertNotIn("STATUS_ACCESS_DENIED", warnings[0])
+
+
 if __name__ == "__main__":
     unittest.main()

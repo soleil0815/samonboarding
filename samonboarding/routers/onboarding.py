@@ -92,6 +92,17 @@ def make_backend(user):
     return open_backend(user)
 
 
+HOME_REASONS = {
+    "exists": "Der Ordner existiert bereits.",
+    "denied": "Zugriff verweigert.",
+    "locked": "Der Ordner ist gesperrt.",
+    "auth": "Anmeldung am Dateiserver fehlgeschlagen.",
+    "unreachable": "Dateiserver nicht erreichbar.",
+    "notfound": "Die Freigabe oder der übergeordnete Ordner existiert nicht.",
+    "other": "Ursache im Programmprotokoll unter „Berichte“.",
+}
+
+
 def create_home(user, home_dir, sid, warnings):
     """Creates the home folder. Errors are only warnings: the account already exists and is kept."""
     backend = None
@@ -99,7 +110,10 @@ def create_home(user, home_dir, sid, warnings):
         backend = make_backend(user)
         outcome = create_home_folder(backend, home_dir, sid)
     except FsError as e:
-        warnings.append(f"Basisordner {home_dir} konnte nicht angelegt werden: {e.message}")
+        # a fixed text per kind for the browser; the server's own wording goes to the program log
+        log.warning("Basisordner %s nicht angelegt: %s", home_dir, e)
+        reason = HOME_REASONS.get(e.kind, HOME_REASONS["other"])
+        warnings.append(f"Basisordner {home_dir} konnte nicht angelegt werden: {reason}")
         return "failed"
     finally:
         if backend:
@@ -125,8 +139,10 @@ def create_mailbox(user, user_dn, warnings):
     try:
         enable_mailbox(cfg, user, user_dn, directory_info().get("host", ""))
     except ExchangeError as e:
+        # the details go to the program log (Reports), the answer to the browser carries no error text
+        log.warning("Postfach fuer %s nicht angelegt: %s", user_dn, e)
         warnings.append(
-            f"Postfach konnte nicht angelegt werden: {e} "
+            "Postfach konnte nicht angelegt werden (Ursache im Programmprotokoll unter „Berichte“). "
             "Das Konto wurde angelegt, das Postfach bitte in Exchange nachholen."
         )
         return "failed"
