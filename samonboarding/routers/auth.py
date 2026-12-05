@@ -11,7 +11,7 @@ from .. import datastate, updatecheck
 from ..audit import audit
 from ..config import CONFIG_FILE, SESSION_IDLE_SECONDS, default_config
 from ..dn import base_dn
-from ..ldap_client import detect_directory, directory_info, ldap_connection
+from ..ldap_client import detect_directory, directory_info, ldap_connection, unverified_ldaps
 from ..models import LoginModel
 from ..permissions import check_user_role, is_admin
 from ..sessions import (
@@ -49,6 +49,8 @@ def get_host_notices(user: dict = Depends(get_current_user)):
     update = updatecheck.notice()
     if update:
         notices.append(dict(update, kind="update"))
+    if unverified_ldaps():
+        notices.append({"kind": "ldaps-unverified"})
     return {"notices": notices}
 
 

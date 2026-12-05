@@ -122,14 +122,30 @@ def _client_context(user, password, hostname, protocol):
 KERBEROS_RETRY_SECONDS = 600
 _kerberos_seen: set = set()
 _kerberos_missing: dict = {}
+# Code audit 2026-12: accounts (target, principal) for which Kerberos has worked. An error that concerns only one
+# account (no AES key, policy, unknown principal) switches only THAT account to NTLM - unless Kerberos has already
+# worked for it: then the answer may be forged (a KRB-ERROR is not signed) and NTLM is refused, as for the DC.
+_kerberos_principals_seen: set = set()
 
 
-def _start(conn, user, password, host, kerberos):
+class KerberosNotPossible(SealError):
+    """Kerberos is not possible for this connection attempt (only raised with kerberos_only=True): the caller may try
+    the next kind of connection. `final` = do not try anything weaker (Kerberos has worked before)."""
+
+    def __init__(self, message, final=False):
+        super().__init__(message)
+        self.final = final
+
+
+def _start(conn, user, password, host, kerberos, kerberos_only=False):
     """Create the context and its first token: Kerberos first (if possible), else NTLM.
-    Returns (ctx, token, kind, ticket) - the ticket (Kerberos) must be destroyed after the bind."""
+    Returns (ctx, token, kind, ticket) - the ticket (Kerberos) must be destroyed after the bind.
+
+    kerberos_only: never NTLM here - raise KerberosNotPossible instead, so that the caller can choose the next way."""
     from . import kerberos as krb
 
     target = (kerberos or {}).get("target", "")
+    account = (target, (kerberos or {}).get("principal", ""))
     if kerberos and _kerberos_missing.get(target, 0) <= time.monotonic():
         ticket = None
         try:
@@ -139,6 +155,7 @@ def _start(conn, user, password, host, kerberos):
             ctx = _client_context(spnego.KerberosCCache(ccache=ticket.name), None, target, "kerberos")
             token = ctx.step()
             _kerberos_seen.add(target)
+            _kerberos_principals_seen.add(account)
             _kerberos_missing.pop(target, None)
             return ctx, token, "kerberos", ticket
         except Exception as e:
@@ -147,13 +164,34 @@ def _start(conn, user, password, host, kerberos):
             if reason:
                 # the KDC refused the password or the account: do NOT try NTLM with the same password as well
                 raise LDAPBindError(f"automatic bind not successful - invalidCredentials ({reason})") from None
-            if target in _kerberos_seen:
-                raise SealError(
-                    f"Kerberos zu {target} nicht moeglich (vorher ging es) - kein Rueckfall auf NTLM"
-                ) from None
-            if target not in _kerberos_missing:
-                log.info("Kerberos zu %s nicht moeglich, NTLM wird verwendet: %s", target, _short(e))
-            _kerberos_missing[target] = time.monotonic() + KERBEROS_RETRY_SECONDS
+            only_this_account = krb.account_error(e)
+            if only_this_account:
+                if account in _kerberos_principals_seen:
+                    raise KerberosNotPossible(
+                        f"Kerberos fuer dieses Konto nicht moeglich ({only_this_account}), vorher ging es - "
+                        "kein Rueckfall auf NTLM",
+                        final=True,
+                    ) from None
+                log.info(
+                    "Kerberos fuer ein Konto nicht moeglich (%s) - dieses Konto meldet sich per NTLM an",
+                    only_this_account,
+                )
+                if kerberos_only:
+                    raise KerberosNotPossible(
+                        f"Kerberos fuer dieses Konto nicht moeglich ({only_this_account})"
+                    ) from None
+            else:
+                if target in _kerberos_seen:
+                    raise KerberosNotPossible(
+                        f"Kerberos zu {target} nicht moeglich (vorher ging es) - kein Rueckfall auf NTLM", final=True
+                    ) from None
+                if target not in _kerberos_missing:
+                    log.info("Kerberos zu %s nicht moeglich, NTLM wird verwendet: %s", target, _short(e))
+                _kerberos_missing[target] = time.monotonic() + KERBEROS_RETRY_SECONDS
+                if kerberos_only:
+                    raise KerberosNotPossible(f"Kerberos zu {target} nicht moeglich") from None
+    elif kerberos_only:
+        raise KerberosNotPossible(f"Kerberos zu {target} gerade nicht verfuegbar")
     try:
         ctx = _client_context(user, password, _dns_host_name(conn) or host, "ntlm")
         return ctx, ctx.step(), "ntlm", None
@@ -188,7 +226,7 @@ def _negotiate(conn, token):
     return send_sasl_negotiation(conn, None, token)
 
 
-def sealed_bind(conn, user, password, host, kerberos=None):
+def sealed_bind(conn, user, password, host, kerberos=None, kerberos_only=False):
     """SASL GSS-SPNEGO bind on an opened (not yet bound) ldap3 connection; afterwards all traffic is encrypted.
 
     kerberos: {"principal": "anna@FIRMA.LOCAL", "target": "dc01.firma.local"} to try Kerberos first (the target from
@@ -196,7 +234,7 @@ def sealed_bind(conn, user, password, host, kerberos=None):
 
     Raises LDAPBindError for a wrong password or a locked account (like a simple bind, so the caller treats it the
     same way) and SealError if the DC does not support it or the security layer could not be negotiated."""
-    ctx, token, kind, ticket = _start(conn, user, password, host, kerberos)
+    ctx, token, kind, ticket = _start(conn, user, password, host, kerberos, kerberos_only)
     try:
         return _bind_rounds(conn, ctx, token, kind)
     finally:

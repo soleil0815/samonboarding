@@ -151,6 +151,12 @@ _ldaps_missing: dict = {}
 _ldaps_seen: set = set()
 
 
+def unverified_ldaps():
+    """Did the last connection use LDAPS without checking the DC's certificate (no LDAP_CA_FILE)? Then a machine
+    pretending to be the DC would receive the passwords - the administrators get a notice (code audit 2026-12)."""
+    return not LDAP_CA_FILE and last_transport.get("kind") == "ldaps"
+
+
 def transport_of(conn):
     """ldaps, ldap-sealed-ntlm, ldap-sealed-kerberos or ldap-plain (empty for foreign connection objects)."""
     return str(getattr(conn, "sob_transport", "") or "")
@@ -186,16 +192,26 @@ def _kerberos_for(dc_ip, bind_user):
     return {"principal": principal, "target": dc_ip}
 
 
-def _open(dc_ip, bind_user, password, kind):
+def _kerberos_or_none(dc_ip, bind_user):
+    try:
+        return _kerberos_for(dc_ip, bind_user)
+    except ValueError as e:  # e.g. a domain name that cannot go into krb5.conf
+        log.warning("Kerberos nicht moeglich: %s", e)
+        return None
+
+
+def _open(dc_ip, bind_user, password, kind, kerberos=None):
     port, use_ssl = (636, True) if kind == "ldaps" else (389, False)
     server = ldap3.Server(dc_ip, port=port, use_ssl=use_ssl, tls=_tls_config(), get_info=ldap3.NONE, connect_timeout=5)
-    if kind == "ldap-sealed":
+    if kind in ("ldap-sealed", "ldap-kerberos"):
         from .ldap_seal import sealed_bind
 
         conn = ldap3.Connection(server, authentication=ldap3.ANONYMOUS, receive_timeout=30, auto_referrals=False)
         try:
             conn.open()
-            return sealed_bind(conn, bind_user, password, dc_ip, _kerberos_for(dc_ip, bind_user))
+            if kind == "ldap-kerberos":
+                return sealed_bind(conn, bind_user, password, dc_ip, kerberos, kerberos_only=True)
+            return sealed_bind(conn, bind_user, password, dc_ip, kerberos)
         except Exception:
             with suppress(Exception):
                 conn.unbind()
@@ -220,23 +236,35 @@ def ldap_connection(dc_ip, bind_user, password):
     The fallback happens only on connection errors - never on a wrong password, so that a typo does not count twice
     towards the account lockout.
     """
+    from .ldap_seal import KerberosNotPossible, _kerberos_missing
+
     conn = None
     attempts = _connection_attempts()
+    kerberos = _kerberos_or_none(dc_ip, bind_user) if "ldap-sealed" in attempts else None
     if dc_ip in _ldaps_seen:
         attempts = attempts[:1]
     now = time.monotonic()
     if _ldaps_missing.get(dc_ip, 0) > now and len(attempts) > 1:
         # LDAPS of this DC failed a moment ago (no certificate): do not wait for it on every request - try again later
         attempts = attempts[1:]
+    if kerberos and _kerberos_missing.get(kerberos["target"], 0) <= now:
+        # Code audit 2026-12: without LDAP_CA_FILE nobody checks the certificate on 636, and the password goes to
+        # whoever answers there. Kerberos on 389 proves the DC's identity and never sends the password - so it comes
+        # first; if Kerberos is not possible (no ticket, port 88 closed, account without AES key), LDAPS as before.
+        attempts = ["ldap-kerberos", *attempts]
     ldaps_failed = False
     try:
         for kind in attempts:
             try:
                 with timing.timed("connect"):
-                    conn = _open(dc_ip, bind_user, password, kind)
+                    # after a Kerberos attempt in this login, the encrypted 389 connection uses NTLM directly
+                    krb = kerberos if kind == "ldap-kerberos" or "ldap-kerberos" not in attempts else None
+                    conn = _open(dc_ip, bind_user, password, kind, krb)
                 transport = transport_of(conn)
                 if last_transport.get("kind") != transport or last_transport.get("dc") != dc_ip:  # log changes only
-                    if kind == "ldap-sealed":
+                    if kind == "ldap-kerberos":
+                        log.info("Verbindung zu %s: Port 389 mit Kerberos (der DC weist sich aus)", dc_ip)
+                    elif kind == "ldap-sealed":
                         log.info("LDAPS zu %s nicht verfuegbar - Port 389 verschluesselt (%s)", dc_ip, transport)
                     elif kind == "ldap-plain":
                         log.warning(
@@ -250,6 +278,16 @@ def ldap_connection(dc_ip, bind_user, password):
                     # the DC answers, only LDAPS is missing (no certificate) - not a DC that was down for a moment
                     _ldaps_missing[dc_ip] = now + LDAPS_RETRY_SECONDS
                 break
+            except KerberosNotPossible as e:
+                conn = None
+                if e.final:
+                    log.error("Anmeldung an %s abgelehnt: %s", dc_ip, e)
+                    raise DcUnreachable(
+                        "Die verschlüsselte Anmeldung (Kerberos) ist gerade nicht möglich - aus Sicherheitsgründen "
+                        "gibt es keinen schwächeren Weg. Die genaue Ursache zeigen die Seite „Diagnose“ oder "
+                        "„docker compose logs“ auf dem Server."
+                    ) from None
+                continue  # Kerberos not possible for this login: next way (LDAPS, NTLM)
             except (LDAPCommunicationError, OSError) as e:
                 conn = None
                 if kind == "ldaps" and _certificate_rejected(e):

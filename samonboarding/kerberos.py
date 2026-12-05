@@ -37,10 +37,18 @@ _written = {"key": None, "path": ""}
 # Then NTLM must not be tried as well - the same wrong password would count twice towards the account lockout.
 _BASE = -1765328384
 CREDENTIAL_ERRORS = {
-    _BASE + 6: "unbekanntes Konto",  # KDC_ERR_C_PRINCIPAL_UNKNOWN
     _BASE + 18: "Konto gesperrt oder deaktiviert",  # KDC_ERR_CLIENT_REVOKED
     _BASE + 23: "Passwort abgelaufen",  # KDC_ERR_KEY_EXPIRED
     _BASE + 24: "Passwort falsch",  # KDC_ERR_PREAUTH_FAILED
+}
+
+
+# Errors that concern only this one account, not the KDC (code audit 2026-12): Kerberos is not possible for it, but
+# NTLM is - for this account only, the others keep Kerberos. A wrong password is never among them (no double count).
+ACCOUNT_ERRORS = {
+    _BASE + 6: "Konto für Kerberos unbekannt (z. B. Anmeldung mit einem UPN-Alias)",  # KDC_ERR_C_PRINCIPAL_UNKNOWN
+    _BASE + 12: "Kerberos ist für dieses Konto durch eine Richtlinie nicht erlaubt",  # KDC_ERR_POLICY
+    _BASE + 14: "kein AES-Schlüssel für dieses Konto (Passwort einmal ändern)",  # KDC_ERR_ETYPE_NOSUPP
 }
 
 
@@ -75,7 +83,10 @@ def principal(bind_user, domain):
     user = str(bind_user or "")
     realm = realm_of(domain)
     if "\\" in user:
-        return user.split("\\", 1)[1] + "@" + realm
+        prefix, name = user.split("\\", 1)
+        # code audit 2026-12: OTHER\\bob is not bob of this domain - no Kerberos for it ("" = not possible)
+        own = {str(domain or "").strip().casefold(), str(domain or "").strip().split(".")[0].casefold()}
+        return name + "@" + realm if prefix.strip().casefold() in own else ""
     if "@" in user:
         name, suffix = user.rsplit("@", 1)
         return f"{name}@{realm}" if suffix.lower() == str(domain or "").lower() else user
@@ -133,16 +144,25 @@ def ensure_config(domain, kdc):
 
 
 def credential_error(error):
-    """Reason text if a Kerberos error means 'wrong password / locked / expired / unknown account', else ''."""
+    """Reason text if a Kerberos error means 'wrong password / locked / expired', else ''."""
+    return _error_in(error, CREDENTIAL_ERRORS)
+
+
+def account_error(error):
+    """Reason text if Kerberos is not possible for this account only (see ACCOUNT_ERRORS), else ''."""
+    return _error_in(error, ACCOUNT_ERRORS)
+
+
+def _error_in(error, table):
     seen = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
         for arg in getattr(error, "args", ()) or ():
-            if isinstance(arg, int) and arg in CREDENTIAL_ERRORS:
-                return CREDENTIAL_ERRORS[arg]
+            if isinstance(arg, int) and arg in table:
+                return table[arg]
         match = re.search(r"(-17653\d{5})", str(error))
-        if match and int(match.group(1)) in CREDENTIAL_ERRORS:
-            return CREDENTIAL_ERRORS[int(match.group(1))]
+        if match and int(match.group(1)) in table:
+            return table[int(match.group(1))]
         error = getattr(error, "base_error", None) or error.__cause__ or error.__context__
     return ""
 

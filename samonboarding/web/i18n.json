@@ -1069,7 +1069,11 @@
   "Verbindung": "connection",
   "Suche": "search",
   "Rollenpruefung": "role check",
-  "Schutzpruefung": "protection check"
+  "Schutzpruefung": "protection check",
+  "Das Zertifikat des Domain Controllers wird nicht geprüft.": "The domain controller's certificate is not verified.",
+  "Die Verbindung läuft über LDAPS ohne Zertifikatsprüfung: Ein Gerät, das sich im Netz als Domain Controller ausgibt, könnte die Passwörter der Angemeldeten mitlesen. Abhilfe: das CA-Zertifikat des Domain Controllers als data/ca.pem ablegen, in der .env": "The connection uses LDAPS without certificate verification: a device on the network posing as the domain controller could read the passwords of signed-in users. Remedy: put the domain controller's CA certificate in data/ca.pem, set in .env",
+  "setzen und den Container neu starten (siehe README, Abschnitt Active Directory).": "and restart the container (see README, section Active Directory).",
+  "Die verschlüsselte Anmeldung (Kerberos) ist gerade nicht möglich - aus Sicherheitsgründen gibt es keinen schwächeren Weg. Die genaue Ursache zeigen die Seite „Diagnose“ oder „docker compose logs“ auf dem Server.": "The encrypted sign-in (Kerberos) is not possible right now - for security reasons there is no weaker way. The exact cause is shown on the “Diagnose” page or by “docker compose logs” on the server."
  },
  "patterns": [
   [
