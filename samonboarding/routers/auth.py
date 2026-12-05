@@ -58,7 +58,10 @@ def get_host_notices(user: dict = Depends(get_current_user)):
         notices.append(dict(update, kind="update"))
     if unverified_ldaps():
         notices.append({"kind": "ldaps-unverified"})
-    waiting = dc_pins_mod.pending()
+    try:
+        waiting = dc_pins_mod.pending()
+    except dc_pins_mod.PinStoreError:
+        waiting = {}  # nobody can sign in then anyway - the sign-in message explains it
     if waiting:
         notices.append({"kind": "dc-pending", "count": len(waiting)})
     from .offboarding import target_inside_sources  # late: avoids a circular import

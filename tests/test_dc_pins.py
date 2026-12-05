@@ -177,10 +177,23 @@ class CheckTests(PinStore):
         self.assertFalse(dc_pins.approve("samba.lan [192.0.2.2]", "anna", fp))
         self.assertEqual(dc_pins.get_pin("samba.lan [192.0.2.2]")["fingerprint"], before)
 
-    def test_unreadable_file_starts_empty_and_the_summary_has_no_names(self):
+    def test_a_broken_file_is_never_read_as_nothing_pinned(self):
+        dc_pins.check("dc01.firma.local", [leaf("dc01.firma.local")])
         with open(self.file, "w", encoding="utf-8") as f:
-            f.write("[kaputt")
+            f.write("{kaputt")
+        with self.assertRaises(dc_pins.PinStoreError):
+            dc_pins.check("dc01.firma.local", [leaf("dc01.firma.local")])  # no new "first contact"
+        with self.assertRaises(dc_pins.PinStoreError):
+            dc_pins.list_pins()
+        with open(self.file, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{kaputt")  # nothing overwritten
+        with self.assertRaises(dc_pins.PinStoreError):
+            dc_pins.delete_pins("dc01.firma.local")
+        self.assertEqual(dc_pins.delete_pins(), 0)  # resetting all repairs it (the broken file is kept aside)
         self.assertEqual(dc_pins.list_pins(), [])
+        self.assertTrue([n for n in os.listdir(self.tmp.name) if ".corrupt-" in n])
+
+    def test_summary_has_no_names(self):
         dc_pins.check("dc01.firma.local", [leaf("dc01.firma.local")])
         summary = dc_pins.summary()
         self.assertEqual((summary["pinned"], summary["pending"], summary["mode"]), (1, 0, "auto"))
@@ -278,25 +291,72 @@ class LdapClientTests(PinStore):
             self.assertFalse(ldap_client.pinning())
         self.assertTrue(ldap_client.pinning())
 
-    def test_a_pinned_dc_is_reached_via_ldaps_only(self):
+    def _attempts(self, kerberos):
         from ldap3.core.exceptions import LDAPCommunicationError
 
-        dc_pins.check("dc01.firma.local", [leaf("dc01.firma.local")])
         calls = []
 
         def fake_open(dc, user, password, kind, kerberos=None):
             calls.append(kind)
-            raise LDAPCommunicationError("connection reset")  # someone blocks 636
+            raise LDAPCommunicationError("connection reset")  # someone blocks 636 (and 88)
 
         with (
             mock.patch.object(ldap_client, "_open", side_effect=fake_open),
-            mock.patch.object(ldap_client, "_kerberos_or_none", return_value={"principal": "a", "target": "dc"}),
+            mock.patch.object(ldap_client, "_connection_attempts", return_value=["ldaps", "ldap-sealed", "ldap-plain"]),
+            mock.patch.object(ldap_client, "_kerberos_or_none", return_value=kerberos),
             self.assertRaises(ldap_client.DcUnreachable),
             self.assertLogs("samonboarding", "WARNING"),
         ):
             with ldap_client.ldap_connection("dc01.firma.local", "anna@firma.local", "geheim"):
                 pass
-        self.assertEqual(calls, ["ldaps"])  # never Kerberos/NTLM on 389 once the DC has shown its certificate
+        return calls
+
+    def test_a_pinned_dc_never_gets_ntlm_or_clear_text(self):
+        dc_pins.check("dc01.firma.local", [leaf("dc01.firma.local")])
+        self.assertEqual(self._attempts(None), ["ldaps"])
+        # Kerberos stays allowed: the DC proves its identity there and the password is never sent
+        self.assertEqual(self._attempts({"principal": "a", "target": "dc"}), ["ldap-kerberos", "ldaps"])
+
+    def test_a_broken_pin_file_fails_closed(self):
+        with open(self.file, "w", encoding="utf-8") as f:
+            f.write("{kaputt")
+        with self.assertLogs("samonboarding", "ERROR"):
+            self.assertTrue(ldap_client.pinned("dc01.firma.local"))
+        self.assertEqual(self._attempts(None), ["ldaps"])  # never 389 with a broken file
+        FakeConnection.chain = [leaf("dc01.firma.local")]
+        with self.assertRaises(ldap_client.CertificateChanged), self.assertLogs("samonboarding", "ERROR"):
+            ldap_client._open("dc01.firma.local", "anna@firma.local", "geheim", "ldaps")
+        self.assertFalse(FakeConnection.made[-1].bound)
+
+    def test_pinned_during_this_sign_in_then_no_389(self):
+        from ldap3.core.exceptions import LDAPCommunicationError
+
+        calls = []
+
+        def fake_open(dc, user, password, kind, kerberos=None):
+            calls.append(kind)
+            if kind == "ldaps":
+                dc_pins.check("dc01.firma.local", [leaf("dc01.firma.local")])  # pinned, then the bind breaks off
+            raise LDAPCommunicationError("connection reset")
+
+        with (
+            mock.patch.object(ldap_client, "_open", side_effect=fake_open),
+            mock.patch.object(ldap_client, "_connection_attempts", return_value=["ldaps", "ldap-sealed"]),
+            mock.patch.object(ldap_client, "_kerberos_or_none", return_value=None),
+            self.assertRaises(ldap_client.DcUnreachable),
+            self.assertLogs("samonboarding", "WARNING"),
+        ):
+            with ldap_client.ldap_connection("dc01.firma.local", "anna@firma.local", "geheim"):
+                pass
+        self.assertEqual(calls, ["ldaps"])
+
+    def test_last_seen_write_failure_does_not_stop_a_sign_in(self):
+        dc_pins.check("dc01.firma.local", [leaf("dc01.firma.local")])
+        dc_pins._update_pin("dc01.firma.local", lastSeen="2000-01-01T00:00:00+00:00")
+        cert = dc_pins.get_pin("dc01.firma.local")
+        self.assertIsNotNone(cert)
+        with mock.patch.object(dc_pins, "_save", side_effect=OSError("disk full")), self.assertLogs("samonboarding"):
+            dc_pins.touch_pin("dc01.firma.local")  # only "last seen" is lost
 
     def test_certificate_change_never_falls_back_to_389(self):
         calls = []
@@ -364,6 +424,11 @@ class ApiTests(PinStore):
         self.assertEqual([p["host"] for p in listing["pins"]], ["samba.lan [192.0.2.1]"])
         self.assertNotIn("der", listing["pending"][0])
         fp = listing["pending"][0]["fingerprint"]
+        for empty in ("", "abc"):  # never "whatever waits at this moment"
+            with self.assertRaises(HTTPException) as e:
+                api.decide_dc_pin(DcPinDecisionModel(host="samba.lan [192.0.2.2]", fingerprint=empty), admin)
+            self.assertEqual(e.exception.status_code, 400)
+        self.assertFalse(dc_pins.approve("samba.lan [192.0.2.2]", "anna", ""))
         with self.assertRaises(HTTPException) as e:
             api.decide_dc_pin(DcPinDecisionModel(host="samba.lan [192.0.2.2]", fingerprint="00" * 32), admin)
         self.assertEqual(e.exception.status_code, 409)

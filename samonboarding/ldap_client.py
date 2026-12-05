@@ -165,17 +165,18 @@ def unverified_ldaps():
 
 
 def pinned(dc_ip):
-    """Has this DC (or another address of its name) already proven itself with a pinned certificate? Then it is
-    reached via LDAPS only: never port 389, where someone blocking 636 would get a weaker connection."""
+    """Has this DC (or another address of its name) already proven itself with a pinned certificate? Then never
+    NTLM or clear text on port 389 again, where someone blocking 636 would get a weaker connection (Kerberos stays
+    allowed: the DC proves its identity there and the password is never sent)."""
     if not pinning():
         return False
     from . import dc_pins
 
     try:
         return bool(dc_pins.family_pins(str(dc_ip)))
-    except Exception as e:  # an unreadable file must not lock everyone out silently - but it is logged
+    except dc_pins.PinStoreError as e:  # fail closed: a broken file must not open the way to 389
         log.error("Gemerkte DC-Zertifikate nicht lesbar: %s", e)
-        return False
+        return True
 
 
 class CertificateChanged(DcUnreachable):
@@ -230,6 +231,15 @@ def _check_pin(dc_ip, conn):
             "vergleichen) - oder auf dem Server: docker compose exec samonboarding python -m samonboarding.dc_pins "
             f'approve "{e.host}". Bitte erneut anmelden; vielleicht antwortet dann ein bekannter DC.',
             pending=True,
+        ) from None
+    except (dc_pins.PinStoreError, OSError) as e:
+        # the pins cannot be read or written: never "first contact" and never 389 because of it
+        log.error("LDAPS: gemerkte DC-Zertifikate nicht nutzbar - Verbindung abgelehnt: %s", e)
+        raise CertificateChanged(
+            "Die gemerkten Zertifikate der Domain Controller (data/dc-zertifikate.json) sind nicht lesbar oder nicht "
+            "speicherbar - die Anmeldung wurde aus Sicherheitsgründen abgebrochen. Auf dem Server prüfen "
+            "(Speicherplatz, Rechte) oder zurücksetzen: docker compose exec samonboarding python -m "
+            "samonboarding.dc_pins reset"
         ) from None
     except dc_pins.PinMismatch as e:
         log.error("LDAPS: Zertifikat von %s passt nicht zum gemerkten - Verbindung abgelehnt (%s)", key, e)
@@ -358,9 +368,9 @@ def ldap_connection(dc_ip, bind_user, password):
     attempts = _connection_attempts()
     kerberos = _kerberos_or_none(dc_ip, bind_user) if "ldap-sealed" in attempts else None
     if dc_ip in _ldaps_seen or pinned(dc_ip):
-        # the DC has shown a (pinned) certificate on 636: LDAPS only - also no Kerberos/NTLM on 389, otherwise
-        # someone blocking 636 would get the login onto the port where the certificate is not checked
-        attempts, kerberos = attempts[:1], None
+        # the DC has shown a (pinned) certificate on 636: never NTLM or clear text on 389 again, otherwise someone
+        # blocking 636 would get the login onto a weaker connection (Kerberos, added below, stays allowed)
+        attempts = attempts[:1]
     now = time.monotonic()
     if _ldaps_missing.get(dc_ip, 0) > now and len(attempts) > 1:
         # LDAPS of this DC failed a moment ago (no certificate): do not wait for it on every request - try again later
@@ -374,8 +384,8 @@ def ldap_connection(dc_ip, bind_user, password):
     try:
         skip_weaker = False
         for kind in attempts:
-            if skip_weaker and kind in ("ldap-sealed", "ldap-plain"):
-                continue
+            if kind in ("ldap-sealed", "ldap-plain") and (skip_weaker or pinned(dc_ip)):
+                continue  # pinned during this very sign-in (first contact) - then no 389 either
             try:
                 with timing.timed("connect"):
                     # after a Kerberos attempt in this login, the encrypted 389 connection uses NTLM directly

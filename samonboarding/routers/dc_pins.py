@@ -4,6 +4,8 @@
 Resetting a pinned certificate is deliberately not possible here - only on the server (dc_pins command line):
 whoever takes over an administrator's session must not be able to swap the DC's certificate."""
 
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from .. import config, dc_pins
@@ -19,10 +21,21 @@ def _admin(user):
     require_admin(user, "Nur Administratoren dürfen die DC-Zertifikate verwalten.")
 
 
+BROKEN = (
+    "Die Datei der gemerkten DC-Zertifikate (data/dc-zertifikate.json) ist nicht lesbar - Anmeldungen werden "
+    "abgelehnt, bis sie auf dem Server zurückgesetzt ist: docker compose exec samonboarding python -m "
+    "samonboarding.dc_pins reset"
+)
+FINGERPRINT = re.compile(r"[0-9a-fA-F]{64}")
+
+
 @router.get("/api/dc-pins")
 def list_dc_pins(user: dict = Depends(get_current_user)):
     _admin(user)
-    waiting = [dict(p, host=h, der=None) for h, p in sorted(dc_pins.pending().items())]
+    try:
+        pins, waiting = dc_pins.list_pins(), [dict(p, host=h) for h, p in sorted(dc_pins.pending().items())]
+    except dc_pins.PinStoreError:
+        raise HTTPException(status_code=500, detail=BROKEN) from None
     for p in waiting:
         p.pop("der", None)
     return {
@@ -30,7 +43,7 @@ def list_dc_pins(user: dict = Depends(get_current_user)):
         "mode": "verify" if config.LDAP_CA_FILE else config.LDAP_CERT_MODE,
         "pinning": pinning(),
         "transport": last_transport.get("kind", ""),
-        "pins": dc_pins.list_pins(),
+        "pins": pins,
         "pending": waiting,
     }
 
@@ -41,6 +54,9 @@ def decide_dc_pin(data: DcPinDecisionModel, user: dict = Depends(get_current_use
     discard the waiting entry."""
     _admin(user)
     actor = user.get("username", "-")
+    if data.action == "approve" and not FINGERPRINT.fullmatch(data.fingerprint or ""):
+        # only exactly the certificate the administrator compared - never "whatever waits at this moment"
+        raise HTTPException(status_code=400, detail="Zum Freigeben fehlt der Fingerabdruck des Zertifikats.")
     if data.action == "discard":
         if not dc_pins.discard(data.host, actor):
             raise HTTPException(status_code=404, detail="Für diesen Eintrag wartet nichts auf Freigabe.")

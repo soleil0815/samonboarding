@@ -19,12 +19,15 @@ Reset (e.g. after a deliberate change of the CA) - on the server only:
 
 import datetime as dt
 import hashlib
+import json
 import logging
+import os
 import sys
 import threading
+import time
 
 from . import config
-from .storage import load_json, save_json
+from .storage import save_json
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +42,11 @@ class PinMismatch(Exception):
     def __init__(self, host, expected, got):
         super().__init__(f"{host}: expected {str(expected)[:16]}..., got {str(got)[:16]}...")
         self.host, self.expected, self.got = host, expected, got
+
+
+class PinStoreError(Exception):
+    """data/dc-zertifikate.json exists but cannot be read. Never treated as "nothing pinned" - that would trust
+    whatever answers next as a first contact (fail closed; reset: python -m samonboarding.dc_pins reset)."""
 
 
 class PinPending(PinMismatch):
@@ -60,9 +68,18 @@ def _default():
 
 
 def _load():
-    data = load_json(config.DC_PINS_FILE, _default())
-    if not isinstance(data, dict):
-        data = _default()
+    """The pin file; missing = nothing pinned yet. Unreadable or broken = PinStoreError (fail closed) - unlike
+    storage.load_json, which would start over with an empty default."""
+    path = config.DC_PINS_FILE
+    if not os.path.exists(path):
+        return _default()
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        raise PinStoreError(f"{path} nicht lesbar: {type(e).__name__}") from None
+    if not isinstance(data, dict) or not isinstance(data.get("pins"), dict):
+        raise PinStoreError(f"{path} hat kein gültiges Format")
     for key, empty in _default().items():
         if not isinstance(data.get(key), type(empty)):
             data[key] = empty
@@ -146,13 +163,26 @@ def touch_pin(host):
             return
     except ValueError:
         pass
-    _update_pin(host, lastSeen=_now_iso())
+    try:
+        _update_pin(host, lastSeen=_now_iso())
+    except OSError as e:  # e.g. data folder full: only "last seen" is lost - never stop a sign-in because of it
+        log.warning("Zuletzt-gesehen des DC-Zertifikats nicht gespeichert: %s", e)
 
 
 def delete_pins(host=None):
-    """Removes pinned certificates: all, or those of a name (also its addresses "name [IP]") or of one entry."""
+    """Removes pinned certificates: all, or those of a name (also its addresses "name [IP]") or of one entry.
+    Resetting all also works when the file is broken (it is kept as .corrupt-<time>)."""
     with _lock:
-        data = _load()
+        try:
+            data = _load()
+        except PinStoreError:
+            if host:
+                raise
+            backup = f"{config.DC_PINS_FILE}.corrupt-{int(time.time())}"
+            os.replace(config.DC_PINS_FILE, backup)
+            log.error("Kaputte Datei der DC-Zertifikate gesichert als %s", backup)
+            _save(_default())
+            return 0
         if host:
             h = host.lower()
             keys = [k for k in data["pins"] if k == h or k.startswith(h + " [")]
@@ -201,7 +231,7 @@ def _remember_pending(host, anchor, fp, names):
 def _drop_pending(host):
     with _lock:
         data = _load()
-        if data["pending"].pop(host, None) is None:
+        if data["pending"].pop(host.lower(), None) is None:
             return False
         _save(data)
         return True
@@ -210,9 +240,10 @@ def _drop_pending(host):
 def approve(host, actor="", fingerprint=""):
     """Approve a waiting DC: its certificate is pinned - only exactly the certificate shown (fingerprint). Never
     replaces a pin that exists by now: an old waiting entry (possibly someone else's certificate) is dropped."""
+    host = host.lower()
     with _lock:
         p = pending().get(host)
-        if not p or (fingerprint and p["fingerprint"] != fingerprint):
+        if not p or not fingerprint or p["fingerprint"] != fingerprint.lower():
             return False
         if get_pin(host) is not None:
             _drop_pending(host)
@@ -517,9 +548,13 @@ def _cli(argv):
         return 0
     if argv[0] == "approve":
         if len(argv) < 2:
-            print("Usage: python -m samonboarding.dc_pins approve <host>   (see: python -m samonboarding.dc_pins list)")
+            print("Usage: python -m samonboarding.dc_pins approve <host> [fingerprint]   (see: ... dc_pins list)")
             return 2
-        if approve(argv[1], "kommandozeile"):
+        waiting = pending().get(argv[1].lower())
+        fp = argv[2] if len(argv) > 2 else (waiting or {}).get("fingerprint", "")
+        if waiting:
+            print(f"{argv[1]}: {waiting['subject']}\n  SHA256 {waiting['fingerprint']}")
+        if approve(argv[1], "kommandozeile", fp):
             print(f"{argv[1]}: certificate approved and pinned.")
             return 0
         if get_pin(argv[1]) is not None:

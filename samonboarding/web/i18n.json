@@ -1121,6 +1121,10 @@
   "Die Verbindung läuft über LDAPS ohne Zertifikatsprüfung (LDAP_CERT_MODE=trust): Ein Gerät, das sich im Netz als Domain Controller ausgibt, könnte die Passwörter der Angemeldeten mitlesen. Abhilfe: in der .env": "The connection uses LDAPS without a certificate check (LDAP_CERT_MODE=trust): a device on the network posing as the domain controller could read the passwords of those signing in. Remedy: in the .env set",
   "setzen (Zertifikat beim ersten Kontakt merken) und": "(remember the certificate on first contact) and run",
   "ausführen (siehe README, Abschnitt Active Directory).": "(see README, section Active Directory)."
+,
+  "Zum Freigeben fehlt der Fingerabdruck des Zertifikats.": "The certificate's fingerprint is missing for the approval.",
+  "Die Datei der gemerkten DC-Zertifikate (data/dc-zertifikate.json) ist nicht lesbar - Anmeldungen werden abgelehnt, bis sie auf dem Server zurückgesetzt ist: docker compose exec samonboarding python -m samonboarding.dc_pins reset": "The file of the remembered DC certificates (data/dc-zertifikate.json) cannot be read - sign-ins are refused until it is reset on the server: docker compose exec samonboarding python -m samonboarding.dc_pins reset",
+  "Die gemerkten Zertifikate der Domain Controller (data/dc-zertifikate.json) sind nicht lesbar oder nicht speicherbar - die Anmeldung wurde aus Sicherheitsgründen abgebrochen. Auf dem Server prüfen (Speicherplatz, Rechte) oder zurücksetzen: docker compose exec samonboarding python -m samonboarding.dc_pins reset": "The remembered certificates of the domain controllers (data/dc-zertifikate.json) cannot be read or saved - the sign-in was stopped for security reasons. Check on the server (disk space, permissions) or reset: docker compose exec samonboarding python -m samonboarding.dc_pins reset"
  },
  "patterns": [
   [
