@@ -104,6 +104,13 @@ def _has_data(data_dir):
     return any(p.name not in skip for p in Path(data_dir).iterdir())
 
 
+def _release_key(version):
+    """'2.12.0-s1' -> (2, 12, 0, 1); unknown parts count as 0."""
+    main, _, sec = str(version).partition("-s")
+    parts = [int(p) if p.isdigit() else 0 for p in main.split(".")[:3]]
+    return (*parts, *[0] * (3 - len(parts)), int(sec) if sec.isdigit() else 0)
+
+
 def backup(data_dir, version, now=None, keep=KEEP_BACKUPS):
     """Back up data/ (except the backups themselves) to data/backups/vor-<version>-<time>.tar.gz; prune old ones."""
     now = now or dt.datetime.now()
@@ -183,7 +190,10 @@ def prepare(data_dir=DATA_DIR, version=VERSION, data_state=DATA_STATE, migration
         pending_version = ""
     except (OSError, ValueError):
         pending_version = "?"
-    if pending_version and pending_version != version:
+    # A NEWER version may finish the switch (e.g. a hotfix for the migration that crashed): it runs the same
+    # migrations from the stored data state and keeps the backup made before the crashed switch.
+    newer = pending_version not in ("", "?") and _release_key(version) > _release_key(pending_version)
+    if pending_version and pending_version != version and not newer:
         found = find_backup(data_dir, pending_version)
         where = f"data/{BACKUP_DIR_NAME}"
         restore = (
@@ -230,7 +240,7 @@ def prepare(data_dir=DATA_DIR, version=VERSION, data_state=DATA_STATE, migration
     # If a switch to this version was started but never finished (migration crashed, restart loop), keep the
     # backup from back then: otherwise half-migrated data would be backed up and, after KEEP_BACKUPS restarts,
     # the clean backup would be pruned
-    found = find_backup(data_dir, version) if pending_version == version else None
+    found = find_backup(data_dir, pending_version) if pending_version == version or newer else None
     if found:
         saved = found
         log.warning("Wechsel auf %s war nicht abgeschlossen - es bleibt bei der Sicherung %s", version, saved.name)

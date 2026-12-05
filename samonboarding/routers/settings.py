@@ -78,13 +78,19 @@ def _smtp_from_form(data, current_cfg, sending=False):
         pwd = current_cfg.get("password", "")
         # The stored password is sent only to the server it was entered for. Otherwise it could be extracted
         # by switching to a foreign server (and sending a test email).
-        changed = data.host.strip().lower() != str(current_cfg.get("host", "")).strip().lower() or (
-            data.username != current_cfg.get("username", "")
+        # Review 2026-12: also port and encryption - switching the same host to "unencrypted" would otherwise send it
+        # in clear text
+        changed = (
+            data.host.strip().lower() != str(current_cfg.get("host", "")).strip().lower()
+            or data.username != current_cfg.get("username", "")
+            or int(data.port) != int(current_cfg.get("port") or 0)
+            or data.tlsMode != current_cfg.get("tlsMode")
         )
         if pwd and changed:
             raise HTTPException(
                 status_code=400,
-                detail="Server oder Benutzername wurden geändert - bitte das SMTP-Passwort neu eingeben.",
+                detail="Server, Port, Verschlüsselung oder Benutzername wurden geändert - bitte das SMTP-Passwort neu "
+                "eingeben.",
             )
     return {
         "enabled": data.enabled,

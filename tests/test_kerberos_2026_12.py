@@ -89,15 +89,23 @@ class AccountErrorTests(unittest.TestCase):
             self._start("anna@FIRMA.LOCAL", NO_KDC, kerberos_only=True)
         self.assertFalse(ctx.exception.final)
 
-    def test_foreign_domain_prefix_gets_no_kerberos(self):
-        self.assertEqual(kerberos.principal("OTHER\\bob", "firma.local"), "")
-        self.assertEqual(kerberos.principal("FIRMA\\bob", "firma.local"), "bob@FIRMA.LOCAL")
-        with (
-            mock.patch.object(kerberos, "available", return_value=True),
-            mock.patch.object(kerberos, "ensure_config"),
-            mock.patch.object(ldap_client, "load_json", return_value={"domain": "firma.local"}),
-        ):
-            self.assertIsNone(ldap_client._kerberos_for("dc01.firma.local", "OTHER\\bob"))
+    def test_netbios_prefix_keeps_kerberos(self):
+        # the NetBIOS name may differ from the DNS name (FIRMA vs. ad.firma.de): never guessed away
+        self.assertEqual(kerberos.principal("FIRMA\\bob", "ad.firma.de"), "bob@AD.FIRMA.DE")
+
+    def test_kerberos_reasons_give_the_specific_message(self):
+        from samonboarding.routers import auth
+
+        self.assertEqual(
+            auth.bind_error_message(
+                "automatic bind not successful - invalidCredentials (Konto gesperrt oder deaktiviert)"
+            ),
+            "Das Konto ist gesperrt oder deaktiviert.",
+        )
+        self.assertEqual(
+            auth.bind_error_message("automatic bind not successful - invalidCredentials (Passwort abgelaufen)"),
+            auth.BIND_REASONS["532"],
+        )
 
 
 class OrderTests(unittest.TestCase):
@@ -141,6 +149,25 @@ class OrderTests(unittest.TestCase):
             {"ldap-kerberos": ldap_seal.KerberosNotPossible("no KDC"), "ldaps": OSError("connection refused")}
         )
         self.assertEqual(calls, [("ldap-kerberos", True), ("ldaps", False), ("ldap-sealed", False)])
+
+    def test_kerberos_failure_after_it_worked_still_allows_ldaps_but_never_ntlm(self):
+        # e.g. clock skew or port 88 blocked after Kerberos worked: LDAPS (TLS) keeps working, NTLM is not tried
+        calls = self._connect({"ldap-kerberos": ldap_seal.KerberosNotPossible("skew", no_ntlm=True)})
+        self.assertEqual(calls, [("ldap-kerberos", True), ("ldaps", False)])
+        with self.assertRaises(ldap_client.DcUnreachable):
+            self._connect(
+                {"ldap-kerberos": ldap_seal.KerberosNotPossible("skew", no_ntlm=True), "ldaps": OSError("refused")}
+            )
+
+    def test_kerberos_only_attempt_after_it_worked_is_not_final(self):
+        ldap_seal._kerberos_seen.add("dc01.firma.local")
+        try:
+            with self.assertRaises(ldap_seal.KerberosNotPossible) as ctx:
+                AccountErrorTests._start(self, "anna@FIRMA.LOCAL", NO_KDC, kerberos_only=True)
+        finally:
+            ldap_seal._kerberos_seen.clear()
+        self.assertTrue(ctx.exception.no_ntlm)
+        self.assertFalse(ctx.exception.final)
 
     def test_final_kerberos_refusal_tries_nothing_weaker(self):
         with self.assertRaises(ldap_client.DcUnreachable):

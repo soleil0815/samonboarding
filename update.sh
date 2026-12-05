@@ -498,6 +498,7 @@ do_cleanup() {
                 version="${name#samonboarding-}"
                 kind=folder
                 case "$version" in *.zip|*.ZIP) version="${version%.???}"; kind=zip ;; esac
+                case "$version" in *-s[0-9]*) [ -n "${version##*-s*[!0-9]*}" ] && version="${version%-s*}" ;; esac
                 case "$version" in
                     *[!0-9.]*|.*|*.|*..*|"") continue ;;
                     [0-9]*.[0-9]*) ;;

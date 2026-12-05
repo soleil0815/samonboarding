@@ -129,19 +129,23 @@ _kerberos_principals_seen: set = set()
 
 
 class KerberosNotPossible(SealError):
-    """Kerberos is not possible for this connection attempt (only raised with kerberos_only=True): the caller may try
-    the next kind of connection. `final` = do not try anything weaker (Kerberos has worked before)."""
+    """Kerberos is not possible for this connection attempt. `no_ntlm`: Kerberos has worked before (for this DC or
+    this account), so NTLM must not follow - an attacker blocking port 88 or forging a KRB-ERROR must not get the
+    weaker NTLM. LDAPS (TLS) may still be tried. `final`: raised on the NTLM-capable 389 attempt itself - nothing
+    weaker may follow there."""
 
-    def __init__(self, message, final=False):
+    def __init__(self, message, final=False, no_ntlm=False):
         super().__init__(message)
         self.final = final
+        self.no_ntlm = no_ntlm or final
 
 
 def _start(conn, user, password, host, kerberos, kerberos_only=False):
     """Create the context and its first token: Kerberos first (if possible), else NTLM.
     Returns (ctx, token, kind, ticket) - the ticket (Kerberos) must be destroyed after the bind.
 
-    kerberos_only: never NTLM here - raise KerberosNotPossible instead, so that the caller can choose the next way."""
+    kerberos_only: never NTLM here - raise KerberosNotPossible instead, so that the caller can choose the next way
+    (LDAPS; NTLM only if the exception allows it)."""
     from . import kerberos as krb
 
     target = (kerberos or {}).get("target", "")
@@ -166,30 +170,31 @@ def _start(conn, user, password, host, kerberos, kerberos_only=False):
                 raise LDAPBindError(f"automatic bind not successful - invalidCredentials ({reason})") from None
             only_this_account = krb.account_error(e)
             if only_this_account:
-                if account in _kerberos_principals_seen:
+                had_kerberos = account in _kerberos_principals_seen
+                message = f"Kerberos fuer dieses Konto nicht moeglich ({only_this_account})"
+                if kerberos_only:
+                    raise KerberosNotPossible(message, no_ntlm=had_kerberos) from None
+                if had_kerberos:
                     raise KerberosNotPossible(
-                        f"Kerberos fuer dieses Konto nicht moeglich ({only_this_account}), vorher ging es - "
-                        "kein Rueckfall auf NTLM",
-                        final=True,
+                        message + ", vorher ging es - kein Rueckfall auf NTLM", final=True
                     ) from None
                 log.info(
                     "Kerberos fuer ein Konto nicht moeglich (%s) - dieses Konto meldet sich per NTLM an",
                     only_this_account,
                 )
-                if kerberos_only:
-                    raise KerberosNotPossible(
-                        f"Kerberos fuer dieses Konto nicht moeglich ({only_this_account})"
-                    ) from None
             else:
-                if target in _kerberos_seen:
-                    raise KerberosNotPossible(
-                        f"Kerberos zu {target} nicht moeglich (vorher ging es) - kein Rueckfall auf NTLM", final=True
-                    ) from None
-                if target not in _kerberos_missing:
-                    log.info("Kerberos zu %s nicht moeglich, NTLM wird verwendet: %s", target, _short(e))
-                _kerberos_missing[target] = time.monotonic() + KERBEROS_RETRY_SECONDS
+                had_kerberos = target in _kerberos_seen
+                if not had_kerberos:
+                    if target not in _kerberos_missing:
+                        log.info("Kerberos zu %s nicht moeglich: %s", target, _short(e))
+                    _kerberos_missing[target] = time.monotonic() + KERBEROS_RETRY_SECONDS
+                message = f"Kerberos zu {target} nicht moeglich: {_short(e)}"
                 if kerberos_only:
-                    raise KerberosNotPossible(f"Kerberos zu {target} nicht moeglich") from None
+                    raise KerberosNotPossible(message, no_ntlm=had_kerberos) from None
+                if had_kerberos:
+                    raise KerberosNotPossible(
+                        message + " (vorher ging es) - kein Rueckfall auf NTLM", final=True
+                    ) from None
     elif kerberos_only:
         raise KerberosNotPossible(f"Kerberos zu {target} gerade nicht verfuegbar")
     try:

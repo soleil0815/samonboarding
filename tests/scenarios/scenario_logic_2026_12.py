@@ -83,6 +83,22 @@ ok, _ = raises(
 STATE["pwd_fail"] = False
 r = M["execute_onboard"](OBM(firstName="Uta", lastName="Fail", templateId=tid, requestKey="fail-key-0001"), BackgroundTasks(), adm)
 check("onboarding: after a failed attempt the same key may try again", r["status"] == "success" and not r.get("repeated"), r)
+# the half-created account could not be removed (rollback failed): a retry with the same key must not create NAME2
+import samonboarding.routers.onboarding as ONB  # noqa: E402
+
+_orig_rollback = ONB._rollback_new_account
+ONB._rollback_new_account = lambda conn, user, dn: False
+STATE["pwd_fail"] = True
+ok, _ = raises(
+    lambda: M["execute_onboard"](OBM(firstName="Ole", lastName="Rest", templateId=tid, requestKey="left-key-0001"), BackgroundTasks(), adm)
+)
+STATE["pwd_fail"] = False
+ONB._rollback_new_account = _orig_rollback
+ok, e = raises(
+    lambda: M["execute_onboard"](OBM(firstName="Ole", lastName="Rest", templateId=tid, requestKey="left-key-0001"), BackgroundTasks(), adm), 409
+)
+ole = [dn for dn, a in D.items() if str(a.get("sAMAccountName", [""])[0]).lower().startswith("ole") or "Ole Rest" in dn]
+check("onboarding: account left after a failed rollback -> retry refused, no second account", ok and len(ole) == 1, (ole, getattr(e, "detail", e)))
 ok, _ = raises(
     lambda: M["execute_onboard"](OBM(firstName="Tim", lastName="Test", templateId=tid, requestKey="bad key!"), BackgroundTasks(), adm), 400
 )
@@ -212,12 +228,16 @@ D["CN=VPN,OU=Groups," + B]["member"].append(EVA)
 good = load_json(C.OFFBOARDING_CONFIG_FILE, {})
 add("OU=Old,OU=Staff," + B, objectClass=["top", "organizationalUnit"], name="Old")
 save_json(C.OFFBOARDING_CONFIG_FILE, {"sourceOus": ["OU=Staff," + B], "targetOu": "OU=Old,OU=Staff," + B})
-ok, e = raises(lambda: M["execute_offboarding"](OB(userDn=EVA), bg, adm), 400)
-check("target OU inside a source OU: offboarding refused", ok and "Quell-OU" in e.detail, getattr(e, "detail", e))
-check("target OU inside a source OU: nothing changed", D[EVA]["userAccountControl"] == ["512"] and EVA in D["CN=VPN,OU=Groups," + B]["member"])
-ok, _ = raises(lambda: M["execute_offboarding_batch"](M["OffboardBatchModel"](userDns=[EVA]), bg, adm), 400)
-check("target OU inside a source OU: batch refused too", ok and EVA in D and D[EVA]["userAccountControl"] == ["512"])
+# older settings with this layout keep working after an update, administrators get a notice instead
+from samonboarding.routers import auth as AUTH  # noqa: E402
+
+kinds = [n["kind"] for n in AUTH.get_host_notices(adm)["notices"]]
+check("target OU inside a source OU: notice for administrators", "offboarding-target-nested" in kinds, kinds)
+M["execute_offboarding"](OB(userDn=EVA), bg, adm)
+check("target OU inside a source OU: offboarding still works", "CN=Eva Ernst,OU=Old,OU=Staff," + B in D)
 save_json(C.OFFBOARDING_CONFIG_FILE, good)
+kinds = [n["kind"] for n in AUTH.get_host_notices(adm)["notices"]]
+check("target OU outside the source OUs: no notice", "offboarding-target-nested" not in kinds, kinds)
 
 get, repair = M["get_references"], M["repair_references"]
 check("references: all found", get(adm, True)["problems"] == [])

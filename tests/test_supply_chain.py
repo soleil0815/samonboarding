@@ -284,7 +284,8 @@ class ScheduleTests(unittest.TestCase):
     def test_release_page_with_assets_and_tag_x_y(self):
         flow = text("image.yml")
         release = flow[step_index(flow, "GitHub release (only main)") :]
-        for needed in ('cp docker-compose.yml "$assets/docker-compose.yml"', 'cp .env.example "$assets/env.example"',
+        for needed in ('for f in docker-compose.yml:docker-compose.yml .env.example:env.example; do',
+                       'git show "$target:${f%%:*}" > "$assets/${f##*:}"',
                        'docker save "$IMAGE:$TAG" | gzip -6 > "$assets/samonboarding-$TAG-$arch.tar.gz"',
                        '--latest="$latest" "$assets"/*'):  # fmt: skip
             self.assertTrue(needed in release, needed)

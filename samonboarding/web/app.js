@@ -729,6 +729,8 @@ async function loadHostNotices() {
         + '<span>Abhilfe: im Ordner der docker-compose.yml „sh update.sh“ ausführen – oder die docker-compose.yml aus dem aktuellen Release herunterladen und „docker compose up -d“ ausführen. Die .env und die Daten bleiben unverändert.</span></p>');
     const update = notices.find(n => n.kind === 'update');
     if(update) parts.push(updateNoticeHtml(update));
+    if(notices.some(n => n.kind === 'offboarding-target-nested')) parts.push('<p class="font-semibold mb-1"><i class="fa-solid fa-circle-info mr-1"></i> <span>Die OU für offgeboardete Konten liegt in einer Quell-OU.</span></p>'
+        + '<p class="text-xs leading-6"><span>Offgeboardete Konten erscheinen dann weiter in den Listen und können erneut offgeboardet werden. Bitte unter „Austritt“ eine OU außerhalb der Quell-OUs wählen.</span></p>');
     if(notices.some(n => n.kind === 'ldaps-unverified')) parts.push('<p class="font-semibold mb-1"><i class="fa-solid fa-shield-halved mr-1"></i> <span>Das Zertifikat des Domain Controllers wird nicht geprüft.</span></p>'
         + '<p class="text-xs leading-6"><span>Die Verbindung läuft über LDAPS ohne Zertifikatsprüfung: Ein Gerät, das sich im Netz als Domain Controller ausgibt, könnte die Passwörter der Angemeldeten mitlesen. Abhilfe: das CA-Zertifikat des Domain Controllers als data/ca.pem ablegen, in der .env</span> '
         + commandHtml('LDAP_CA_FILE=/app/data/ca.pem') + ' <span>setzen und den Container neu starten (siehe README, Abschnitt Active Directory).</span></p>');

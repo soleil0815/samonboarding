@@ -206,6 +206,8 @@ def _request_slot(user, key, fingerprint):
             return slot, None
     if known["state"] == "running":
         raise HTTPException(status_code=409, detail="Dieses Konto wird gerade angelegt - bitte kurz warten.")
+    if known["state"] == "left":
+        raise HTTPException(status_code=409, detail=LEFT_BEHIND)
     if known["fingerprint"] != fingerprint:
         raise HTTPException(
             status_code=409,
@@ -229,10 +231,20 @@ def _request_done(slot, user, response):
             )
 
 
-def _request_failed(slot):
-    """Nothing was created (or the half-created account was removed): the same form may be sent again."""
+LEFT_BEHIND = (
+    "Beim ersten Versuch wurde das Konto womöglich schon angelegt. Bitte in der Benutzerverwaltung prüfen und erst "
+    "danach das Formular zurücksetzen und erneut senden."
+)
+
+
+def _request_failed(slot, account_left):
+    """Nothing was created (or the half-created account was removed): the same form may be sent again. If an
+    account may be left in AD (rollback failed, error after creating it), a retry would create NAME2 - refused."""
     with _requests_lock:
-        _requests.pop(slot, None)
+        if account_left and slot in _requests:
+            _requests[slot].update(state="left", expires=time.time() + REQUEST_KEY_SECONDS)
+        else:
+            _requests.pop(slot, None)
 
 
 @router.post("/api/onboard")
@@ -251,16 +263,18 @@ def execute_onboard(data: OnboardModel, background: BackgroundTasks, user: dict 
     slot, response = _request_slot(user, key, fingerprint)
     if response is not None:
         return response
+    state = {"created": False}
     try:
-        response = _create_account(data, background, user)
+        response = _create_account(data, background, user, state)
     except BaseException:
-        _request_failed(slot)
+        _request_failed(slot, state["created"])
         raise
     _request_done(slot, user, response)
     return response
 
 
-def _create_account(data, background, user):
+def _create_account(data, background, user, state=None):
+    state = state if state is not None else {}
     first_name, last_name, custom_mail = data.firstName.strip(), data.lastName.strip(), data.customMail.strip()
     if not first_name or not last_name:
         raise HTTPException(status_code=400, detail="Vorname und Nachname sind Pflichtfelder.")
@@ -389,6 +403,7 @@ def _create_account(data, background, user):
                         )
 
             ensure(conn, conn.add(user_dn, attributes=attributes), "Benutzer anlegen")
+            state["created"] = True  # from here on, the account exists in AD
 
             result = {}
             try:
@@ -410,7 +425,9 @@ def _create_account(data, background, user):
                 # connection (then via a new connection). Code audit 2026-11b: this covers every step up to the
                 # group memberships, so a lost connection never leaves an enabled account with a password nobody
                 # knows, without "change at next logon" and with only some of its groups.
-                if not _rollback_new_account(conn, user, user_dn):
+                if _rollback_new_account(conn, user, user_dn):
+                    state["created"] = False
+                else:
                     log.error("Rollback fehlgeschlagen, Konto %s muss manuell entfernt werden", user_dn)
                 detail = e.detail if isinstance(e, AdError) else str(e)
                 raise AdError(f"Benutzer wurde nicht angelegt. {detail}") from e

@@ -254,7 +254,10 @@ def ldap_connection(dc_ip, bind_user, password):
         attempts = ["ldap-kerberos", *attempts]
     ldaps_failed = False
     try:
+        skip_weaker = False
         for kind in attempts:
+            if skip_weaker and kind in ("ldap-sealed", "ldap-plain"):
+                continue
             try:
                 with timing.timed("connect"):
                     # after a Kerberos attempt in this login, the encrypted 389 connection uses NTLM directly
@@ -280,14 +283,19 @@ def ldap_connection(dc_ip, bind_user, password):
                 break
             except KerberosNotPossible as e:
                 conn = None
-                if e.final:
-                    log.error("Anmeldung an %s abgelehnt: %s", dc_ip, e)
-                    raise DcUnreachable(
-                        "Die verschlüsselte Anmeldung (Kerberos) ist gerade nicht möglich - aus Sicherheitsgründen "
-                        "gibt es keinen schwächeren Weg. Die genaue Ursache zeigen die Seite „Diagnose“ oder "
-                        "„docker compose logs“ auf dem Server."
-                    ) from None
-                continue  # Kerberos not possible for this login: next way (LDAPS, NTLM)
+                if not e.no_ntlm:
+                    continue  # Kerberos not possible for this login: next way (LDAPS, then NTLM)
+                # Kerberos has worked before: never NTLM or clear text now - LDAPS (TLS) is still allowed
+                skip_weaker = True
+                if not e.final and "ldaps" in attempts[attempts.index(kind) + 1 :]:
+                    log.warning("Kerberos zu %s nicht moeglich (%s) - LDAPS, kein NTLM", dc_ip, e)
+                    continue
+                log.error("Anmeldung an %s abgelehnt: %s", dc_ip, e)
+                raise DcUnreachable(
+                    "Die verschlüsselte Anmeldung (Kerberos) ist gerade nicht möglich - aus Sicherheitsgründen "
+                    "gibt es keinen schwächeren Weg. Die genaue Ursache zeigen die Seite „Diagnose“ oder "
+                    "„docker compose logs“ auf dem Server."
+                ) from None
             except (LDAPCommunicationError, OSError) as e:
                 conn = None
                 if kind == "ldaps" and _certificate_rejected(e):

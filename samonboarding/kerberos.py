@@ -83,10 +83,8 @@ def principal(bind_user, domain):
     user = str(bind_user or "")
     realm = realm_of(domain)
     if "\\" in user:
-        prefix, name = user.split("\\", 1)
-        # code audit 2026-12: OTHER\\bob is not bob of this domain - no Kerberos for it ("" = not possible)
-        own = {str(domain or "").strip().casefold(), str(domain or "").strip().split(".")[0].casefold()}
-        return name + "@" + realm if prefix.strip().casefold() in own else ""
+        # the NetBIOS name may differ from the DNS name (FIRMA vs. ad.firma.de) - the prefix cannot be checked here
+        return user.split("\\", 1)[1] + "@" + realm
     if "@" in user:
         name, suffix = user.rsplit("@", 1)
         return f"{name}@{realm}" if suffix.lower() == str(domain or "").lower() else user

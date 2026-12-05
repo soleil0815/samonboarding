@@ -251,8 +251,14 @@ jobs:
           python3 scripts/pins.py release-notes "$TAG" --image "$IMAGE" --out "$RUNNER_TEMP/notes.md"
           assets="$RUNNER_TEMP/assets"
           mkdir -p "$assets"
-          cp docker-compose.yml "$assets/docker-compose.yml"
-          cp .env.example "$assets/env.example"
+          # the files of the published commit (a page created later must not get today's files)
+          for f in docker-compose.yml:docker-compose.yml .env.example:env.example; do
+            if git cat-file -e "$target:${f%%:*}" 2>/dev/null; then
+              git show "$target:${f%%:*}" > "$assets/${f##*:}"
+            else
+              cp "${f%%:*}" "$assets/${f##*:}"
+            fi
+          done
           if [ "$ACTION" = publish ]; then
             for arch in amd64 arm64; do
               docker pull -q --platform "linux/$arch" "$IMAGE@$(cat "$RUNNER_TEMP/digest/$arch")" > /dev/null

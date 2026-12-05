@@ -1073,7 +1073,12 @@
   "Das Zertifikat des Domain Controllers wird nicht geprüft.": "The domain controller's certificate is not verified.",
   "Die Verbindung läuft über LDAPS ohne Zertifikatsprüfung: Ein Gerät, das sich im Netz als Domain Controller ausgibt, könnte die Passwörter der Angemeldeten mitlesen. Abhilfe: das CA-Zertifikat des Domain Controllers als data/ca.pem ablegen, in der .env": "The connection uses LDAPS without certificate verification: a device on the network posing as the domain controller could read the passwords of signed-in users. Remedy: put the domain controller's CA certificate in data/ca.pem, set in .env",
   "setzen und den Container neu starten (siehe README, Abschnitt Active Directory).": "and restart the container (see README, section Active Directory).",
-  "Die verschlüsselte Anmeldung (Kerberos) ist gerade nicht möglich - aus Sicherheitsgründen gibt es keinen schwächeren Weg. Die genaue Ursache zeigen die Seite „Diagnose“ oder „docker compose logs“ auf dem Server.": "The encrypted sign-in (Kerberos) is not possible right now - for security reasons there is no weaker way. The exact cause is shown on the “Diagnose” page or by “docker compose logs” on the server."
+  "Die verschlüsselte Anmeldung (Kerberos) ist gerade nicht möglich - aus Sicherheitsgründen gibt es keinen schwächeren Weg. Die genaue Ursache zeigen die Seite „Diagnose“ oder „docker compose logs“ auf dem Server.": "The encrypted sign-in (Kerberos) is not possible right now - for security reasons there is no weaker way. The exact cause is shown on the “Diagnose” page or by “docker compose logs” on the server.",
+  "Das Konto ist gesperrt oder deaktiviert.": "The account is locked or disabled.",
+  "Die OU für offgeboardete Konten liegt in einer Quell-OU.": "The OU for offboarded accounts lies inside a source OU.",
+  "Offgeboardete Konten erscheinen dann weiter in den Listen und können erneut offgeboardet werden. Bitte unter „Austritt“ eine OU außerhalb der Quell-OUs wählen.": "Offboarded accounts then still appear in the lists and can be offboarded again. Please choose an OU outside the source OUs under “Leaving”.",
+  "Beim ersten Versuch wurde das Konto womöglich schon angelegt. Bitte in der Benutzerverwaltung prüfen und erst danach das Formular zurücksetzen und erneut senden.": "The account may already have been created by the first attempt. Please check user management first, then reset the form and send it again.",
+  "Server, Port, Verschlüsselung oder Benutzername wurden geändert - bitte das SMTP-Passwort neu eingeben.": "Server, port, encryption or user name were changed - please enter the SMTP password again."
  },
  "patterns": [
   [

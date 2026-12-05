@@ -35,8 +35,8 @@ check("valid settings saved", M["load_json"]("data/smtp_config.json", {})["passw
 # ---- Test mail with the values of the form
 sent = []
 st.smtp_send = lambda cfg, to, subject, text, html=None: sent.append((dict(cfg), to))
-r = st.test_smtp(adm, SM(**dict(FORM, password="", displayName="Neu im Formular", tlsMode="STARTTLS")))
-check("test mail uses the values of the form", sent and sent[-1][0]["displayName"] == "Neu im Formular" and sent[-1][0]["tlsMode"] == "STARTTLS", sent)
+r = st.test_smtp(adm, SM(**dict(FORM, password="", displayName="Neu im Formular")))
+check("test mail uses the values of the form", sent and sent[-1][0]["displayName"] == "Neu im Formular", sent)
 check("empty password field = stored password (same server)", sent[-1][0]["password"] == "Geheim!" and sent[-1][1] == "admin@test.local")
 check("test mail message names the recipient", "admin@test.local" in r["message"])
 check("the test saves nothing", M["load_json"]("data/smtp_config.json", {})["displayName"] == "IT")

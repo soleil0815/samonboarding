@@ -656,6 +656,7 @@ class UpdateShTests(unittest.TestCase):
         (d / "samonboarding-1.40.0").mkdir()
         (d / "samonboarding-1.40.0" / "update.sh").write_text("x", encoding="utf-8")
         (d / "samonboarding-1.48.1.zip").write_text("zip", encoding="utf-8")
+        (d / "samonboarding-2.0.1-s2.zip").write_text("zip", encoding="utf-8")  # security update releases too
         done = self.run_update("--cleanup", "-y")
         self.assertEqual(done.returncode, 0, done.stderr)
         for name in own:
@@ -663,6 +664,7 @@ class UpdateShTests(unittest.TestCase):
         self.assertTrue((d / "samonboarding-1.40.0-notizen" / "update.sh").exists())
         self.assertTrue((d / "samonboarding-1.41.0" / "wichtig.txt").exists())
         self.assertFalse((d / "samonboarding-1.40.0").exists())  # release files of old versions: removed
+        self.assertFalse((d / "samonboarding-2.0.1-s2.zip").exists())
         self.assertFalse((d / "samonboarding-1.48.1.zip").exists())
 
     def test_cleanup_with_a_container_that_mounts_the_root(self):

@@ -167,6 +167,20 @@ class DataStateTests(unittest.TestCase):
         self.assertIn("2.0.0 -> 2.1.0", datastate.prepare(self.data, "2.1.0", 2, migrations={2: lambda d: None}))
         self.assertFalse((self.data / datastate.PENDING_NAME).exists())
 
+    def test_a_newer_version_may_finish_a_crashed_switch(self):
+        """A hotfix for a crashed migration must start - it runs the migrations again and keeps the clean backup."""
+        datastate.prepare(self.data, "2.0.0", 1)
+
+        def broken(d):
+            raise RuntimeError("Migration kaputt")
+
+        with self.assertRaises(RuntimeError):
+            datastate.prepare(self.data, "2.1.0", 2, migrations={2: broken}, now=dt.datetime(2026, 12, 1, 4, 0, 0))
+        result = datastate.prepare(self.data, "2.1.1", 2, migrations={2: lambda d: None})
+        self.assertIn("2.0.0 -> 2.1.1", result)
+        self.assertEqual(self.backups(), ["vor-2.1.0-20261201-040000.tar.gz"])  # no backup of half-migrated data
+        self.assertFalse((self.data / datastate.PENDING_NAME).exists())
+
     def test_leftover_marker_of_a_finished_switch_is_removed(self):
         datastate.prepare(self.data, "2.1.0", 1)
         (self.data / datastate.PENDING_NAME).write_text("2.1.0\n", encoding="utf-8")

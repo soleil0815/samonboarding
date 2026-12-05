@@ -184,6 +184,15 @@ class LegacyImportTests(TempData):
         self.assertTrue(os.path.exists(self.log_file))
         self.assertEqual(reports.import_legacy_audit(), 1)
 
+    def test_files_set_aside_before_a_crash_are_imported_not_deleted(self):
+        # the process died after setting the file aside and before the commit: no marker in the database
+        with open(self.log_file + reports.IMPORTED_SUFFIX, "w", encoding="utf-8") as f:
+            f.write(self._line(target="gerettet"))
+        self.assertEqual(reports.import_legacy_audit(), 1)
+        self.assertEqual([e["target"] for e in reports.query_audit()[0]], ["gerettet"])
+        self.assertEqual(reports.import_legacy_audit(), 0)
+        self.assertFalse(os.path.exists(self.log_file + reports.IMPORTED_SUFFIX))
+
 
 class SmtpModeTests(unittest.TestCase):
     def _send(self, mode, starttls):

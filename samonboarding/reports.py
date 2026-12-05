@@ -373,11 +373,28 @@ def _legacy_files():
 IMPORTED_SUFFIX = ".uebernommen"  # renamed BEFORE the insert: a file that cannot be removed is never imported twice
 
 
+def _import_committed():
+    """Was the legacy import written to the database? A marker row is committed in the same transaction as the
+    entries - a crash between setting the files aside and the commit leaves no marker (review 2026-12)."""
+    with _db() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS legacy_import (done_utc TEXT)")
+        return conn.execute("SELECT 1 FROM legacy_import LIMIT 1").fetchone() is not None
+
+
 def _remove_imported():
-    """Files of an earlier import that could not be removed then (they are in the database already)."""
+    """Files set aside by an earlier import: removed if the import was committed, otherwise put back so that this
+    start imports them (never lost, never imported twice)."""
     base = config.AUDIT_LOG_FILE
+    committed = None
     for path in [f"{base}.{n}{IMPORTED_SUFFIX}" for n in range(9, 0, -1)] + [base + IMPORTED_SUFFIX]:
         if os.path.isfile(path) and not os.path.islink(path):
+            if committed is None:
+                committed = _import_committed()
+            if not committed:
+                original = path[: -len(IMPORTED_SUFFIX)]
+                if not os.path.exists(original):
+                    os.replace(path, original)
+                continue
             try:
                 os.remove(path)
             except OSError as e:
@@ -429,6 +446,8 @@ def import_legacy_audit():
                 "INSERT INTO audit (ts, ts_utc, actor, action, target, ok, details) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 rows,
             )
+            conn.execute("CREATE TABLE IF NOT EXISTS legacy_import (done_utc TEXT)")
+            conn.execute("INSERT INTO legacy_import VALUES (?)", (datetime.now(timezone.utc).isoformat(),))
     except Exception:
         for path in moved:  # nothing was written: next start tries again
             os.replace(path + IMPORTED_SUFFIX, path)

@@ -126,17 +126,12 @@ def note_current_dn(record_id, dn):
         log.warning("Offboarding-Eintrag %s nicht aktualisiert: %s", record_id, e)
 
 
-def require_target_outside_sources(off_cfg):
-    """Code logic 2026-12: the rule of the settings page (the OU for offboarded accounts must not lie in a source OU)
-    also at runtime - the settings file may have been changed elsewhere (e.g. "fix references"). Checked before
-    anything is changed."""
+def target_inside_sources(off_cfg):
+    """Does the OU for offboarded accounts lie in a source OU (the settings page refuses that since 2.7.1; older
+    settings may still have it)? Offboarding keeps working - refusing it after an update would stop daily work -,
+    but administrators see a notice on the start page (code audit 2026-12)."""
     target_ou = off_cfg.get("targetOu") or ""
-    if target_ou and dn_in_any(target_ou, [o for o in off_cfg.get("sourceOus", []) if o]):
-        raise HTTPException(
-            status_code=400,
-            detail="Die OU für offgeboardete Konten liegt in einer Quell-OU - bitte in den Einstellungen anpassen. "
-            "Es wurde nichts verändert.",
-        )
+    return bool(target_ou and dn_in_any(target_ou, [o for o in off_cfg.get("sourceOus", []) if o]))
 
 
 def offboard_account(user, off_cfg, user_dn):
@@ -145,7 +140,6 @@ def offboard_account(user, off_cfg, user_dn):
     target_ou = off_cfg.get("targetOu")
     if not target_ou:
         raise HTTPException(status_code=400, detail="Keine Ziel-OU für deaktivierte Benutzer konfiguriert.")
-    require_target_outside_sources(off_cfg)
 
     with audited(user, "offboarding", user_dn, targetOu=target_ou) as info:
         removed_groups, failed_groups = [], []
@@ -301,7 +295,6 @@ def execute_offboarding_batch(
     off_cfg = load_json(OFFBOARDING_CONFIG_FILE, default_offboarding_config)
     if not off_cfg.get("targetOu"):
         raise HTTPException(status_code=400, detail="Keine Ziel-OU für deaktivierte Benutzer konfiguriert.")
-    require_target_outside_sources(off_cfg)
 
     done, failed = [], []
     for dn in dns:
