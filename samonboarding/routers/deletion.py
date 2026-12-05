@@ -239,11 +239,34 @@ def probe_root(backend, kind, root, server_errors):
     return row
 
 
+def _form_roots(data):
+    """Base paths entered in the form (not yet saved), checked like when saving."""
+    roots = []
+    for kind in KINDS:
+        label, seen = LOCATION_LABELS[kind], set()
+        for raw in getattr(data, kind).roots:
+            raw = str(raw).strip()
+            if not raw:
+                continue
+            try:
+                root = normalize_unc(raw)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=f"{label}: Basispfad '{raw}' ungültig. {e}") from e
+            if root.lower() not in seen:
+                seen.add(root.lower())
+                roots.append((kind, root))
+    return roots
+
+
 @router.post("/api/deletion/test")
-def test_deletion_paths(user: dict = Depends(get_current_user)):
+def test_deletion_paths(user: dict = Depends(get_current_user), data: DeletionConfigModel | None = None):
+    """Connection test of the base paths: those in the form if sent (the button sits next to it), else the saved."""
     require_admin(user, ADMIN_MSG)
-    cfg = load_deletion_config()
-    roots = [(kind, root) for kind in KINDS for root in cfg[kind]["roots"]]
+    if data is not None:
+        roots = _form_roots(data)
+    else:
+        cfg = load_deletion_config()
+        roots = [(kind, root) for kind in KINDS for root in cfg[kind]["roots"]]
     if not roots:
         raise HTTPException(status_code=400, detail="Es sind keine Basispfade konfiguriert.")
     backend = make_backend(user)

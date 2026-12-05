@@ -123,12 +123,12 @@ Die Tabelle zeigt alle Konten aus den freigegebenen OUs mit ihren Gruppen, alpha
 
 ## 6. Passwort zurücksetzen
 
-1. Menü **Passwort zurücksetzen**, Konto in der Liste suchen, auf **Kennwort zurücksetzen** klicken.
+1. Menü **Passwort zurücksetzen**, Konto in der Liste suchen, auf **Passwort zurücksetzen** klicken.
 2. Modus wählen:
    - **Automatisches starkes Zufallspasswort** (12 Zeichen, ohne leicht verwechselbare Zeichen wie 0/O oder 1/l/I) oder
    - **manuell eingeben** (zweimal; die Passwortrichtlinie des AD gilt).
 3. Optionen:
-   - **Benutzer muss Kennwort bei der nächsten Anmeldung ändern** (empfohlen, standardmäßig an)
+   - **Benutzer muss Passwort bei der nächsten Anmeldung ändern** (empfohlen, standardmäßig an)
    - **Sperre des Benutzerkontos aufheben**, wenn das Konto nach Fehlversuchen gesperrt ist
 4. **Zurücksetzen** klicken. Das neue Passwort erscheint **einmalig** im Ergebnisfenster.
 

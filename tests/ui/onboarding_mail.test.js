@@ -25,7 +25,7 @@ return {applyMailMode, currentMailMode, submitOnboard, setRole:r=>{currentUserRo
   pick(1);
   console.assert(api.currentMailMode() === 'required' && el('hire-mail').required === true && el('hire-mail-box').classList._h === false && el('lbl-mail-onboard').textContent.includes('*'), 'Mailserver: Pflichtfeld');
   calls.length = 0; await api.submitOnboard();
-  console.assert(!calls.some(c => c[0] === '/api/onboard') && alerts.length === 1, 'Pflicht: ohne E-Mail kein Request');
+  console.assert(!calls.some(c => c[0] === '/api/onboard') && alerts.length === 0 && el('hire-mail-error').textContent === 'Bitte die E-Mail-Adresse eingeben.' && el('hire-mail-error').classList._h === false, 'Pflicht: ohne E-Mail kein Request, Hinweis am Feld');
   pick(2);
   console.assert(el('hire-mail').required === false && el('lbl-mail-onboard').textContent.includes('optional') && el('hire-mail-box').classList._h === false, 'Optional');
   calls.length = 0; await api.submitOnboard();

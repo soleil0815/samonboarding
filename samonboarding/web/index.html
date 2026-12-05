@@ -16,8 +16,10 @@
         :root {
             --ground: #f5f5f7; --surface: #ffffff; --sidebar: #fbfbfd; --hover: #ececf0; --selected: #e8e8ed; --seg-on: #ffffff;
             --line: #e5e5ea; --line-strong: #d2d2d7; --line-soft: #f0f0f2;
-            --text: #1d1d1f; --text-2: #3a3a3c; --text-3: #5f5f64; --text-4: #6e6e73; --text-5: #86868b; --placeholder: #8e8e93;
+            --text: #1d1d1f; --text-2: #3a3a3c; --text-3: #5f5f64; --text-4: #6e6e73; --text-5: #666669; --placeholder: #8e8e93;
             --accent: #0071e3; --accent-text: #0066cc; --accent-hover: #0077ed; --accent-tint: #e8f1fd; --accent-ring: rgba(0, 113, 227, .18);
+            /* filled buttons with white text: at least 4.5:1 (WCAG AA), also on hover */
+            --accent-btn: #0071e3; --accent-btn-hover: #0068d6;
             --ok-text: #1d7a37; --ok-bg: #e8f5ec; --bad-text: #c0352b; --bad-text-2: #b42a22; --bad-bg: #fdecea; --warn-text: #9a5400; --warn-text-2: #935000; --warn-bg: #fdf3e2;
             --head-bg: #fafafc; --row-hover: #fafafc; --code-bg: #f2f2f5; --pre-bg: #f7f7f9; --mark: #fff3b0; --scroll: #c7c7cc;
             --search-bg: #ededf0; --search-hover: #e6e6ea; --calm-num: #aeaeb2; --shimmer-1: #ececf0; --shimmer-2: #f5f5f7;
@@ -38,6 +40,7 @@
             --line: #2e2e33; --line-strong: #45454b; --line-soft: #26262a;
             --text: #f5f5f7; --text-2: #d1d1d6; --text-3: #a1a1a8; --text-4: #98989f; --text-5: #8e8e93; --placeholder: #6e6e73;
             --accent: #0a84ff; --accent-text: #4da3ff; --accent-hover: #3395ff; --accent-tint: rgba(10, 132, 255, .18); --accent-ring: rgba(10, 132, 255, .3);
+            --accent-btn: #0064d2; --accent-btn-hover: #0071e3;
             --ok-text: #30d158; --ok-bg: rgba(48, 209, 88, .15); --bad-text: #ff6961; --bad-text-2: #ff7b73; --bad-bg: rgba(255, 69, 58, .16); --warn-text: #ffb340; --warn-text-2: #ffb340; --warn-bg: rgba(255, 179, 64, .16);
             --head-bg: #232326; --row-hover: #232326; --code-bg: #2a2a2e; --pre-bg: #232326; --mark: rgba(255, 214, 10, .3); --scroll: #45454b;
             --search-bg: #26262a; --search-hover: #2e2e33; --calm-num: #5a5a60; --shimmer-1: #26262a; --shimmer-2: #2e2e33;
@@ -72,6 +75,11 @@
         .section-title { font-size: 15px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 6px; }
         .section-title i { color: var(--text-4); }
         .field-label { display: block; font-size: 13px; font-weight: 500; color: var(--text-2); margin-bottom: 6px; }
+        /* Missing input: marked at the field, the hint below it (setFieldError in app.js) */
+        input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--bad-text) !important; }
+        .field-error { margin-top: 6px; font-size: 12px; color: var(--bad-text); }
+        /* Switches (checkbox hidden with sr-only): the keyboard focus is shown on the track */
+        .switch-input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
         .count-chip {
             display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 500;
             background: var(--selected); color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap;
@@ -85,8 +93,8 @@
         .table-head th { white-space: nowrap; }
         tbody tr { transition: background-color .12s; }
         tbody tr:hover { background: var(--row-hover); }
-        .btn-primary { color: #fff; background: var(--accent); border: 1px solid transparent; box-shadow: none; }
-        .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+        .btn-primary { color: #fff; background: var(--accent-btn); border: 1px solid transparent; box-shadow: none; }
+        .btn-primary:hover:not(:disabled) { background: var(--accent-btn-hover); }
         .btn-primary:disabled { opacity: .45; cursor: not-allowed; }
         /* Secondary buttons (cancel, test, back): white with a hairline */
         button.bg-slate-800, button.bg-slate-700 { background: var(--surface); border: 1px solid var(--line-strong); box-shadow: none; }
@@ -270,7 +278,7 @@
         .palette-list { overflow-y: auto; padding: 6px; }
         .palette-group { font-size: 11px; font-weight: 600; color: var(--text-5); padding: 10px 10px 4px; }
         .palette-item { width: 100%; display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 8px; text-align: left; color: var(--text); font-size: 14px; }
-        .palette-item.is-active, .palette-item:hover { background: var(--accent); color: #fff; }
+        .palette-item.is-active, .palette-item:hover { background: var(--accent-btn); color: #fff; }
         .palette-item.is-active .p-sub, .palette-item:hover .p-sub { color: rgba(255, 255, 255, .85); }
         .palette-item .p-icon { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 999px; background: var(--selected); color: var(--text-2); font-size: 11px; font-weight: 600; }
         .palette-item .p-sub { display: block; font-size: 12px; color: var(--text-4); }
@@ -308,6 +316,8 @@
             .app-shell:not(.hidden) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
             .mobile-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--bar-bg); backdrop-filter: blur(10px); z-index: 30; }
             .sidebar { position: fixed; top: 0; bottom: 0; left: 0; width: min(300px, 86vw); z-index: 46; transform: translateX(-102%); transition: transform .25s cubic-bezier(.2, .8, .2, 1); }
+            /* closed: hidden (out of the Tab order and invisible to screen readers), visible again at once when opened */
+            .sidebar:not(.is-open) { visibility: hidden; transition: transform .25s cubic-bezier(.2, .8, .2, 1), visibility 0s .25s; }
             .sidebar.is-open { transform: none; box-shadow: 20px 0 60px rgba(0, 0, 0, .15); }
             .sidebar-close { display: inline-grid; }
             .sidebar-scrim.is-open { display: block; position: fixed; inset: 0; z-index: 45; background: var(--scrim-light); }
@@ -328,6 +338,8 @@
         .lang-btn.is-active { background: var(--seg-on); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .1); }
         .login-lang { position: fixed; top: 16px; right: 16px; z-index: 2; display: flex; gap: 8px; }
         .theme-btn { width: 30px; padding: 3px 0; text-align: center; }
+        /* Texts that exist only for one language (e.g. the file name of the privacy document) */
+        html[lang="en"] .only-de, html:not([lang="en"]) .only-en { display: none; }
         .sidebar-lang { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--text-4); }
 
         /* Dialogs: short fade-in so it is visible what has opened */
@@ -336,6 +348,7 @@
             background: var(--scrim); transition: opacity .18s ease;
         }
         .modal-panel { background: var(--surface) !important; border-color: var(--line) !important; border-radius: 14px !important; box-shadow: var(--shadow-pop) !important; transition: opacity .22s ease, transform .22s cubic-bezier(.2, .8, .2, 1); }
+        .modal-panel:focus { outline: none; }
         @starting-style {
             .modal-backdrop:not(.hidden) { opacity: 0; }
             .modal-backdrop:not(.hidden) .modal-panel { opacity: 0; transform: translateY(8px) scale(.99); }
@@ -391,7 +404,7 @@
 
             <section class="login-card" aria-labelledby="login-heading">
                 <h1 id="login-heading" class="login-heading">Anmelden</h1>
-                <p class="text-sm text-slate-400 -mt-1">Mit deinem Domänenkonto. Die Rechte kommen aus dem AD.</p>
+                <p class="text-sm text-slate-400 -mt-1">Mit Ihrem Domänenkonto. Die Rechte kommen aus dem AD.</p>
                 <p class="text-xs text-slate-500 -mt-2"><i class="fa-solid fa-lock mr-1"></i><span id="login-session-hint">Verschlüsselte Verbindung. Abmeldung nach 30 Minuten ohne Aktivität.</span></p>
                 <div class="space-y-4">
                     <div>
@@ -419,7 +432,7 @@
     <div id="api-progress" class="api-progress" role="progressbar" aria-label="Daten werden vom Domain Controller gelesen" aria-hidden="true"></div>
     <div id="app-screen" class="app-shell hidden">
         <div class="mobile-bar">
-            <button type="button" class="icon-btn" data-on-click="toggleSidebar(true)" aria-label="Menü öffnen" aria-controls="app-sidebar"><i class="fa-solid fa-bars"></i></button>
+            <button type="button" id="sidebar-open-btn" class="icon-btn" data-on-click="toggleSidebar(true)" aria-label="Menü öffnen" aria-controls="app-sidebar"><i class="fa-solid fa-bars"></i></button>
             <span class="brand-mark brand-mark-sm" aria-hidden="true"><svg class="brand-glyph" viewBox="0 0 24 24"><use href="#brand-team"/></svg></span>
             <span class="font-bold text-sm text-slate-100 truncate">SAMONBOARDING</span>
         </div>
@@ -525,7 +538,7 @@
                                 <span class="dash-icon" aria-hidden="true"><i class="fa-solid fa-lock"></i></span>
                                 <span class="dash-num" id="dash-locked-num">–</span>
                                 <span class="dash-label">Gesperrte Konten</span>
-                                <span class="dash-sub" id="dash-locked-sub">Zu viele falsche Kennwörter</span>
+                                <span class="dash-sub" id="dash-locked-sub">Zu viele falsche Passwörter</span>
                                 <span class="dash-go">Zugang wiederherstellen →</span>
                             </button>
                             <button type="button" id="dash-delete" class="dash-card" style="--stage: var(--stage-del); display:none" data-on-click="switchTab('delete')">
@@ -569,31 +582,34 @@
 
                     <div class="card p-6 space-y-5">
                         <div>
-                            <label id="lbl-tpl" class="block text-xs font-semibold text-slate-300 mb-2">Onboarding Template wählen</label>
+                            <label id="lbl-tpl" for="hire-template" class="block text-xs font-semibold text-slate-300 mb-2">Onboarding Template wählen</label>
                             <select id="hire-template" translate="no" data-on-change="previewTemplateInfo()" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none transition-all"></select>
                         </div>
                         
                         <div class="grid grid-cols-2 gap-4">
                             <div>
-                                <label id="lbl-fn" class="block text-xs font-semibold text-slate-300 mb-2">Vorname *</label>
-                                <input type="text" id="hire-fn" required placeholder="z. B. Max" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none transition-all">
+                                <label id="lbl-fn" for="hire-fn" class="block text-xs font-semibold text-slate-300 mb-2">Vorname *</label>
+                                <input type="text" id="hire-fn" required aria-required="true" data-on-input="clearFieldError(this)" placeholder="z. B. Max" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none transition-all">
+                                <p id="hire-fn-error" class="field-error hidden"></p>
                             </div>
                             <div>
-                                <label id="lbl-ln" class="block text-xs font-semibold text-slate-300 mb-2">Nachname *</label>
-                                <input type="text" id="hire-ln" required placeholder="z. B. Mustermann" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none transition-all">
+                                <label id="lbl-ln" for="hire-ln" class="block text-xs font-semibold text-slate-300 mb-2">Nachname *</label>
+                                <input type="text" id="hire-ln" required aria-required="true" data-on-input="clearFieldError(this)" placeholder="z. B. Mustermann" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none transition-all">
+                                <p id="hire-ln-error" class="field-error hidden"></p>
                             </div>
                         </div>
 
                         <div id="hire-mail-box">
-                            <label id="lbl-mail-onboard" class="block text-xs font-semibold text-slate-300 mb-2">E-Mail-Adresse *</label>
-                            <input type="email" id="hire-mail" required placeholder="max.mustermann@firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm font-mono focus:border-cyan-500 focus:outline-none transition-all">
+                            <label id="lbl-mail-onboard" for="hire-mail" class="block text-xs font-semibold text-slate-300 mb-2">E-Mail-Adresse *</label>
+                            <input type="email" id="hire-mail" required data-on-input="clearFieldError(this)" placeholder="max.mustermann@firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm font-mono focus:border-cyan-500 focus:outline-none transition-all">
+                            <p id="hire-mail-error" class="field-error hidden"></p>
                         </div>
                         
                         <div class="info-strip space-y-2" id="template-preview-box">
                             <div class="flex justify-between border-b border-slate-800/50 pb-1.5"><strong id="prev-lbl-ou" class="text-slate-300">Ziel OU:</strong> <span id="prev-ou" translate="no" class="text-cyan-300 font-mono text-[12px] truncate max-w-md">-</span></div>
                             <div class="flex justify-between border-b border-slate-800/50 pb-1.5"><strong id="prev-lbl-macro" class="text-slate-300">Namens-Makro:</strong> <span id="prev-naming" translate="no" class="text-cyan-300 font-mono text-[12px]">-</span></div>
                             <div class="flex justify-between border-b border-slate-800/50 pb-1.5"><strong id="prev-lbl-pwd" class="text-slate-300">Passwort-Modus:</strong> <span id="prev-pwd-mode" class="text-cyan-400">-</span></div>
-                            <div class="flex justify-between border-b border-slate-800/50 pb-1.5"><strong id="prev-lbl-never-expire" class="text-slate-300">Kennwort läuft nie ab:</strong> <span id="prev-never-expire" class="text-cyan-400">-</span></div>
+                            <div class="flex justify-between border-b border-slate-800/50 pb-1.5"><strong id="prev-lbl-never-expire" class="text-slate-300">Passwort läuft nie ab:</strong> <span id="prev-never-expire" class="text-cyan-400">-</span></div>
                             <div><strong id="prev-lbl-groups" class="text-slate-300 block mb-1">Zugewiesene Gruppen:</strong> <span id="prev-groups" translate="no" class="text-cyan-400 font-sans block leading-relaxed">-</span></div>
                         </div>
 
@@ -623,19 +639,19 @@
                         <h3 class="section-title"><i class="fa-solid fa-gears mr-1"></i> Benutzerverwaltungs-Konfiguration (Nur Admin)</h3>
                         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
                             <div>
-                                <label class="block text-xs text-slate-400 mb-1">Quell-OUs (Scan-Bereich)</label>
-                                <div id="usermgmt-cfg-source"></div>
+                                <label id="usermgmt-cfg-source-label" class="block text-xs text-slate-400 mb-1">Quell-OUs (Scan-Bereich)</label>
+                                <div id="usermgmt-cfg-source" role="group" aria-labelledby="usermgmt-cfg-source-label"></div>
                             </div>
                             <div>
-                                <label class="block text-xs text-slate-400 mb-1">Erlaubte Ziel-OUs (Verschieben)</label>
-                                <div id="usermgmt-cfg-target"></div>
+                                <label id="usermgmt-cfg-target-label" class="block text-xs text-slate-400 mb-1">Erlaubte Ziel-OUs (Verschieben)</label>
+                                <div id="usermgmt-cfg-target" role="group" aria-labelledby="usermgmt-cfg-target-label"></div>
                             </div>
                             <div>
-                                <label class="block text-xs text-slate-400 mb-1">Gruppen-OUs (Gruppen-Auswahl)</label>
-                                <div id="usermgmt-cfg-groupou"></div>
+                                <label id="usermgmt-cfg-groupou-label" class="block text-xs text-slate-400 mb-1">Gruppen-OUs (Gruppen-Auswahl)</label>
+                                <div id="usermgmt-cfg-groupou" role="group" aria-labelledby="usermgmt-cfg-groupou-label"></div>
                             </div>
                         </div>
-                        <button data-on-click="saveUserMgmtConfig()" class="btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white">Konfiguration speichern</button>
+                        <button data-on-click="saveUserMgmtConfig()" id="btn-save-usermgmt" class="btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white">Konfiguration speichern</button>
                     </div>
 
                     <div class="card overflow-hidden">
@@ -654,7 +670,7 @@
                                 <thead class="table-head">
                                     <tr>
                                         <th class="p-3.5">Name</th>
-                                        <th class="p-3.5">sAMAccountName</th>
+                                        <th class="p-3.5">Anmeldename</th>
                                         <th class="p-3.5">Aktuelle OU</th>
                                         <th class="p-3.5">Gruppen</th>
                                         <th class="p-3.5 text-right">Aktionen</th>
@@ -686,15 +702,15 @@
                         <h3 class="section-title"><i class="fa-solid fa-gears mr-1"></i> Offboarding Konfiguration (Nur Admin)</h3>
                         <div class="grid grid-cols-2 gap-4">
                             <div>
-                                <label class="block text-xs text-slate-400 mb-1">Quell-OUs wählen (Haken setzen)</label>
-                                <div id="off-cfg-source"></div>
+                                <label id="off-cfg-source-label" class="block text-xs text-slate-400 mb-1">Quell-OUs wählen (Haken setzen)</label>
+                                <div id="off-cfg-source" role="group" aria-labelledby="off-cfg-source-label"></div>
                             </div>
                             <div>
-                                <label class="block text-xs text-slate-400 mb-1">Ziel-OU (Deaktivierte Konten)</label>
+                                <label for="off-cfg-target" class="block text-xs text-slate-400 mb-1">Ziel-OU (Deaktivierte Konten)</label>
                                 <select id="off-cfg-target" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono"></select>
                             </div>
                         </div>
-                        <button data-on-click="saveOffboardingConfig()" class="btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white">Konfiguration speichern</button>
+                        <button data-on-click="saveOffboardingConfig()" id="btn-save-offboard" class="btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white">Konfiguration speichern</button>
                     </div>
 
                     <div class="card overflow-hidden">
@@ -713,9 +729,9 @@
                             <table class="w-full text-left text-xs">
                                 <thead class="table-head">
                                     <tr>
-                                        <th class="p-3.5 w-8"><input type="checkbox" id="off-select-all" data-on-change="toggleSelectAllOffboard(this.checked)" title="Alle sichtbaren auswählen (max. 25)" class="accent-cyan-500"></th>
+                                        <th class="p-3.5 w-8"><input type="checkbox" id="off-select-all" data-on-change="toggleSelectAllOffboard(this.checked)" title="Alle sichtbaren auswählen (max. 25)" aria-label="Alle sichtbaren auswählen (max. 25)" class="accent-cyan-500"></th>
                                         <th class="p-3.5">Name</th>
-                                        <th class="p-3.5">sAMAccountName</th>
+                                        <th class="p-3.5">Anmeldename</th>
                                         <th class="p-3.5">E-Mail</th>
                                         <th class="p-3.5" aria-sort="none" id="off-sort-head"><button type="button" data-on-click="toggleOffboardSort()" class="inline-flex items-center gap-1.5 hover:text-slate-100" title="Ungefähr: Active Directory gleicht diesen Wert nur alle 9–14 Tage zwischen den Domänencontrollern ab. Klicken zum Sortieren."><span>Letzte Anmeldung</span><i id="off-sort-icon" class="fa-solid fa-sort text-slate-500" aria-hidden="true"></i></button></th>
                                         <th class="p-3.5">Status</th>
@@ -774,10 +790,10 @@
                     <div id="pwdreset-admin-config" class="card p-5 space-y-4 hidden">
                         <h3 class="section-title"><i class="fa-solid fa-gears mr-1"></i> Passwort-Reset Konfiguration (Nur Admin)</h3>
                         <div>
-                            <label class="block text-xs text-slate-400 mb-1">Quell-OUs wählen (Haken setzen)</label>
-                            <div id="pwdreset-cfg-source"></div>
+                            <label id="pwdreset-cfg-source-label" class="block text-xs text-slate-400 mb-1">Quell-OUs wählen (Haken setzen)</label>
+                            <div id="pwdreset-cfg-source" role="group" aria-labelledby="pwdreset-cfg-source-label"></div>
                         </div>
-                        <button data-on-click="savePwdResetConfig()" class="btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white">Konfiguration speichern</button>
+                        <button data-on-click="savePwdResetConfig()" id="btn-save-pwdreset" class="btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white">Konfiguration speichern</button>
                     </div>
 
                     <div class="card overflow-hidden">
@@ -796,7 +812,7 @@
                                 <thead class="table-head">
                                     <tr>
                                         <th class="p-3.5">Name</th>
-                                        <th class="p-3.5">sAMAccountName</th>
+                                        <th class="p-3.5">Anmeldename</th>
                                         <th class="p-3.5">Status & Sperre</th>
                                         <th class="p-3.5 text-right">Aktion</th>
                                     </tr>
@@ -822,11 +838,11 @@
                         <p class="text-xs text-slate-400">Bei Templates mit der Einstellung „Exchange im eigenen Haus“ wird nach dem Anlegen des Kontos in der Exchange-Verwaltungsshell <span class="font-mono">Enable-Mailbox</span> ausgeführt. Es werden die Zugangsdaten des angemeldeten Benutzers verwendet, der in Exchange die Rolle „Mail Recipients“ braucht. Schlägt es fehl, bleibt das Konto bestehen und es erscheint eine Warnung.</p>
                         <label class="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" id="ex-enabled" class="accent-cyan-500"> Exchange-Anbindung aktivieren (gilt für Templates mit „Exchange im eigenen Haus“)</label>
                         <div class="grid grid-cols-2 gap-3">
-                            <div><label class="block text-[10px] text-slate-400 mb-1">Exchange-Server (Name)</label><input type="text" id="ex-server" placeholder="exchange01.firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono"></div>
-                            <div><label class="block text-[10px] text-slate-400 mb-1">Port</label><input type="number" id="ex-port" value="443" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono"></div>
-                            <div><label class="block text-[10px] text-slate-400 mb-1">Anmeldeart</label><select id="ex-auth" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs"><option value="negotiate">Automatisch (negotiate)</option><option value="ntlm">NTLM</option><option value="kerberos">Kerberos</option><option value="basic">Basic</option></select></div>
-                            <div><label class="block text-[10px] text-slate-400 mb-1">Postfach-Datenbank (leer = automatisch)</label><input type="text" id="ex-db" placeholder="DB01" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono"></div>
-                            <div class="col-span-2"><label class="block text-[10px] text-slate-400 mb-1">Domänencontroller (leer = der von der Anmeldung)</label><input type="text" id="ex-dc" placeholder="dc01.firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono"></div>
+                            <div><label for="ex-server" class="block text-[10px] text-slate-400 mb-1">Exchange-Server (Name)</label><input type="text" id="ex-server" placeholder="exchange01.firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono"></div>
+                            <div><label for="ex-port" class="block text-[10px] text-slate-400 mb-1">Port</label><input type="number" id="ex-port" value="443" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono"></div>
+                            <div><label for="ex-auth" class="block text-[10px] text-slate-400 mb-1">Anmeldeart</label><select id="ex-auth" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs"><option value="negotiate">Automatisch (negotiate)</option><option value="ntlm">NTLM</option><option value="kerberos">Kerberos</option><option value="basic">Basic</option></select></div>
+                            <div><label for="ex-db" class="block text-[10px] text-slate-400 mb-1">Postfach-Datenbank (leer = automatisch)</label><input type="text" id="ex-db" placeholder="DB01" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono"></div>
+                            <div class="col-span-2"><label for="ex-dc" class="block text-[10px] text-slate-400 mb-1">Domänencontroller (leer = der von der Anmeldung)</label><input type="text" id="ex-dc" placeholder="dc01.firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono"></div>
                         </div>
                         <div class="flex gap-6">
                             <label class="flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" id="ex-ssl" checked class="accent-cyan-500"> HTTPS verwenden</label>
@@ -834,8 +850,8 @@
                         </div>
                         <div id="ex-status" class="text-[11px] text-slate-400"></div>
                         <div class="flex gap-3">
-                            <button data-on-click="saveExchangeConfig()" class="btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white">Speichern</button>
-                            <button data-on-click="testExchangeConfig()" class="px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-xl text-xs font-semibold text-slate-100 shadow">Verbindung testen</button>
+                            <button data-on-click="saveExchangeConfig()" id="btn-save-exchange" class="btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white">Speichern</button>
+                            <button data-on-click="testExchangeConfig()" id="btn-test-exchange" class="px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-xl text-xs font-semibold text-slate-100 shadow">Verbindung testen</button>
                         </div>
                     </div>
                     <div id="template-list" class="grid grid-cols-1 gap-4"></div>
@@ -855,54 +871,56 @@
                     <div class="card p-6 space-y-5" id="smtp-form-box">
                         <div class="flex items-center justify-between pb-3 border-b border-slate-800">
                             <div>
-                                <span class="text-sm font-semibold text-slate-100 block">Benachrichtigung aktiv</span>
-                                <span class="text-xs text-slate-400">E-Mail-Versand global aktivieren</span>
+                                <span id="smtp-enabled-label" class="text-sm font-semibold text-slate-100 block">Benachrichtigung aktiv</span>
+                                <span id="smtp-enabled-hint" class="text-xs text-slate-400">E-Mail-Versand global aktivieren</span>
                             </div>
                             <label class="relative inline-flex items-center cursor-pointer">
-                                <input type="checkbox" id="smtp-enabled" class="sr-only peer">
-                                <div class="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-600 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-600"></div>
+                                <input type="checkbox" id="smtp-enabled" aria-labelledby="smtp-enabled-label" aria-describedby="smtp-enabled-hint" class="sr-only peer switch-input">
+                                <div class="switch-track w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-600 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-cyan-600"></div>
                             </label>
                         </div>
 
                         <div>
-                            <label class="field-label">Anzeigename *</label>
+                            <label for="smtp-displayname" class="field-label">Anzeigename *</label>
                             <input type="text" id="smtp-displayname" placeholder="SAMONBOARDING NOTIFY" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none">
                         </div>
 
                         <div class="grid grid-cols-3 gap-4">
                             <div class="col-span-2">
-                                <label class="field-label">SMTP-Server *</label>
-                                <input type="text" id="smtp-host" placeholder="mail.firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none">
+                                <label for="smtp-host" class="field-label">SMTP-Server *</label>
+                                <input type="text" id="smtp-host" data-on-input="clearFieldError(this)" placeholder="mail.firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none">
+                                <p id="smtp-host-error" class="field-error hidden"></p>
                             </div>
                             <div>
-                                <label class="field-label">Port</label>
+                                <label for="smtp-port" class="field-label">Port</label>
                                 <input type="number" id="smtp-port" value="587" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none">
                             </div>
                         </div>
 
                         <div class="grid grid-cols-2 gap-4">
                             <div>
-                                <label class="field-label">Benutzername</label>
+                                <label for="smtp-user" class="field-label">Benutzername</label>
                                 <input type="text" id="smtp-user" placeholder="admin@firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none">
                             </div>
                             <div>
-                                <label class="field-label">Passwort</label>
-                                <input type="password" id="smtp-pass" placeholder="••••••••••••" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none">
+                                <label for="smtp-pass" class="field-label">Passwort</label>
+                                <input type="password" id="smtp-pass" autocomplete="new-password" placeholder="••••••••••••" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none">
                             </div>
                         </div>
 
                         <div>
-                            <label class="field-label">Absender-Adresse *</label>
-                            <input type="email" id="smtp-from" placeholder="noreply@firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none">
+                            <label for="smtp-from" class="field-label">Absender-Adresse *</label>
+                            <input type="email" id="smtp-from" data-on-input="clearFieldError(this)" placeholder="noreply@firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none">
+                            <p id="smtp-from-error" class="field-error hidden"></p>
                         </div>
 
                         <div>
-                            <label class="field-label">Optionale Empfänger (CC, kommagetrennt)</label>
+                            <label for="smtp-cc" class="field-label">Optionale Empfänger (CC, kommagetrennt)</label>
                             <input type="text" id="smtp-cc" placeholder="admin1@firma.local, audit@firma.local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm font-mono focus:border-cyan-500 focus:outline-none">
                         </div>
 
                         <div>
-                            <label class="field-label">TLS-Modus</label>
+                            <label for="smtp-tls" class="field-label">TLS-Modus</label>
                             <select id="smtp-tls" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none">
                                 <option value="Auto">Auto</option>
                                 <option value="STARTTLS">STARTTLS</option>
@@ -914,37 +932,37 @@
                         <div class="space-y-3 pt-3 border-t border-slate-800">
                             <span class="text-xs font-bold text-cyan-400 block">Benachrichtigungen für Ausführende / Administratoren</span>
                             <div class="flex items-center justify-between">
-                                <span class="text-xs text-slate-300">E-Mail-Benachrichtigung bei <strong>Offboarding</strong> senden</span>
+                                <span id="smtp-notify-offboarding-label" class="text-xs text-slate-300">E-Mail-Benachrichtigung bei <strong>Offboarding</strong> senden</span>
                                 <label class="relative inline-flex items-center cursor-pointer">
-                                    <input type="checkbox" id="smtp-notify-offboarding" class="sr-only peer">
-                                    <div class="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-600 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
+                                    <input type="checkbox" id="smtp-notify-offboarding" aria-labelledby="smtp-notify-offboarding-label" class="sr-only peer switch-input">
+                                    <div class="switch-track w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-600 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
                                 </label>
                             </div>
                             <div class="flex items-center justify-between">
-                                <span class="text-xs text-slate-300">E-Mail-Benachrichtigung inkl. Passwort bei <strong>Passwort-Reset</strong> senden</span>
+                                <span id="smtp-notify-pwdreset-label" class="text-xs text-slate-300">E-Mail-Benachrichtigung inkl. Passwort bei <strong>Passwort-Reset</strong> senden</span>
                                 <label class="relative inline-flex items-center cursor-pointer">
-                                    <input type="checkbox" id="smtp-notify-pwdreset" class="sr-only peer">
-                                    <div class="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-600 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
+                                    <input type="checkbox" id="smtp-notify-pwdreset" aria-labelledby="smtp-notify-pwdreset-label" class="sr-only peer switch-input">
+                                    <div class="switch-track w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-600 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
                                 </label>
                             </div>
                             <div class="flex items-center justify-between">
-                                <span class="text-xs text-slate-300">Dokumentations-E-Mail bei <strong>Gruppenänderungen (Benutzerverwaltung)</strong> senden</span>
+                                <span id="smtp-notify-usermgmt-label" class="text-xs text-slate-300">Dokumentations-E-Mail bei <strong>Gruppenänderungen (Benutzerverwaltung)</strong> senden</span>
                                 <label class="relative inline-flex items-center cursor-pointer">
-                                    <input type="checkbox" id="smtp-notify-usermgmt" class="sr-only peer">
-                                    <div class="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-600 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
+                                    <input type="checkbox" id="smtp-notify-usermgmt" aria-labelledby="smtp-notify-usermgmt-label" class="sr-only peer switch-input">
+                                    <div class="switch-track w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-600 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
                                 </label>
                             </div>
                             <div class="flex items-center justify-between">
-                                <span class="text-xs text-slate-300">E-Mail-Benachrichtigung nach dem <strong>Löschen eines Kontos</strong> senden</span>
+                                <span id="smtp-notify-deletion-label" class="text-xs text-slate-300">E-Mail-Benachrichtigung nach dem <strong>Löschen eines Kontos</strong> senden</span>
                                 <label class="relative inline-flex items-center cursor-pointer">
-                                    <input type="checkbox" id="smtp-notify-deletion" class="sr-only peer">
-                                    <div class="w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-600 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
+                                    <input type="checkbox" id="smtp-notify-deletion" aria-labelledby="smtp-notify-deletion-label" class="sr-only peer switch-input">
+                                    <div class="switch-track w-9 h-5 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-600 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-cyan-600"></div>
                                 </label>
                             </div>
                         </div>
 
                         <div class="flex gap-3 pt-2" id="smtp-action-buttons">
-                            <button data-on-click="testSmtpConfig()" class="flex-1 py-3 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-semibold text-cyan-400 transition-all flex items-center justify-center gap-2">
+                            <button data-on-click="testSmtpConfig()" id="btn-test-smtp" class="flex-1 py-3 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-semibold text-cyan-400 transition-all flex items-center justify-center gap-2">
                                 <i class="fa-solid fa-paper-plane"></i> Test-Mail senden
                             </button>
                             <button data-on-click="saveSmtpConfig()" id="btn-save-smtp" class="btn-primary flex-1 py-3 rounded-xl text-xs font-semibold text-white transition-all flex items-center justify-center gap-2">
@@ -1026,7 +1044,7 @@
                                 <option value="180">älter als 180 Tage</option>
                                 <option value="0">alle Einträge</option>
                             </select>
-                            <button type="button" data-on-click="openReportsDelete()" class="px-4 py-2.5 bg-rose-600/90 hover:bg-rose-500 rounded-xl text-xs text-white font-semibold"><i class="fa-solid fa-trash-can mr-1"></i> <span id="rep-del-label">Änderungen löschen …</span></button>
+                            <button type="button" data-on-click="openReportsDelete()" class="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 rounded-xl text-xs text-white font-semibold"><i class="fa-solid fa-trash-can mr-1"></i> <span id="rep-del-label">Änderungen löschen …</span></button>
                         </div>
                     </div>
                 </div>
@@ -1115,19 +1133,19 @@
                         <h3 class="section-title"><i class="fa-solid fa-gears mr-1"></i> Konfiguration (Nur Admin)</h3>
                         <label class="flex items-center gap-2 text-xs font-semibold text-slate-200 cursor-pointer"><input type="checkbox" id="del-enabled" class="accent-cyan-500"> Löschfunktion aktivieren</label>
                         <div>
-                            <label class="block text-xs text-slate-400 mb-1">OU der deaktivierten Konten (nur Konten darin können gelöscht werden)</label>
+                            <label for="del-cfg-ou" class="block text-xs text-slate-400 mb-1">OU der deaktivierten Konten (nur Konten darin können gelöscht werden)</label>
                             <select id="del-cfg-ou" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono"></select>
                         </div>
-                        <p class="text-[11px] text-slate-400"><i class="fa-solid fa-circle-info mr-1"></i> Die Speicherorte unten sind <strong>optional</strong>. Ist keiner aktiviert (z. B. weil in deiner Domäne keine Profile, Basisordner oder Ordnerumleitungen auf Servern liegen), wird nur das AD-Konto gelöscht und es findet kein Dateizugriff statt. Die Simulation und die Passwortbestätigung gelten weiterhin.</p>
+                        <p class="text-[11px] text-slate-400"><i class="fa-solid fa-circle-info mr-1"></i> Die Speicherorte unten sind <strong>optional</strong>. Ist keiner aktiviert (z. B. weil in Ihrer Domäne keine Profile, Basisordner oder Ordnerumleitungen auf Servern liegen), wird nur das AD-Konto gelöscht und es findet kein Dateizugriff statt. Die Simulation und die Passwortbestätigung gelten weiterhin.</p>
                         <div class="space-y-3">
                             <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-3">
                                 <label class="flex items-start gap-2 text-xs font-semibold text-slate-200 cursor-pointer"><input type="checkbox" id="del-profile-enabled" class="mt-0.5 accent-cyan-500"><span><i class="fa-solid fa-id-card text-cyan-400"></i> Roamingprofil</span></label>
                                 <div>
-                                    <label class="block text-[11px] text-slate-400 mb-1">Basispfade (UNC, einer pro Zeile) – nur darunter wird etwas gefunden</label>
+                                    <label for="del-profile-roots" class="block text-[11px] text-slate-400 mb-1">Basispfade (UNC, einer pro Zeile) – nur darunter wird etwas gefunden</label>
                                     <textarea id="del-profile-roots" rows="2" placeholder="\\server\freigabe$" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono focus:border-cyan-500 focus:outline-none"></textarea>
                                 </div>
                                 <div>
-                                    <label class="block text-[11px] text-slate-400 mb-1">Endungen der Profilordner (Windows hängt z. B. .V2 an; mehrere mit Komma)</label>
+                                    <label for="del-profile-suffixes" class="block text-[11px] text-slate-400 mb-1">Endungen der Profilordner (Windows hängt z. B. .V2 an; mehrere mit Komma)</label>
                                     <input type="text" id="del-profile-suffixes" placeholder="V2, V6" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono focus:border-cyan-500 focus:outline-none">
                                 </div>
                                 <label class="flex items-start gap-2 text-[11px] text-slate-400 cursor-pointer"><input type="checkbox" id="del-profile-attr" class="mt-0.5 accent-cyan-500"><span>Pfad aus dem AD-Attribut <span class="font-mono text-slate-300">profilePath</span> berücksichtigen (nur wenn unter einem Basispfad)</span></label>
@@ -1136,7 +1154,7 @@
                             <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-3">
                                 <label class="flex items-start gap-2 text-xs font-semibold text-slate-200 cursor-pointer"><input type="checkbox" id="del-redir-enabled" class="mt-0.5 accent-cyan-500"><span><i class="fa-solid fa-folder-tree text-cyan-400"></i> Ordnerumleitung</span></label>
                                 <div>
-                                    <label class="block text-[11px] text-slate-400 mb-1">Basispfade (UNC, einer pro Zeile) – nur darunter wird etwas gefunden</label>
+                                    <label for="del-redir-roots" class="block text-[11px] text-slate-400 mb-1">Basispfade (UNC, einer pro Zeile) – nur darunter wird etwas gefunden</label>
                                     <textarea id="del-redir-roots" rows="2" placeholder="\\server\freigabe$" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono focus:border-cyan-500 focus:outline-none"></textarea>
                                 </div>
                                 <label class="flex items-start gap-2 text-[11px] text-slate-400 cursor-pointer"><input type="checkbox" id="del-redir-take" class="accent-cyan-500 mt-0.5"> <span>Besitz übernehmen, wenn der Zugriff fehlt (Ordner ohne Administratorzugriff): Der Besitzer wird auf <span class="font-mono text-slate-300">Administratoren</span> gesetzt und Vollzugriff erteilt, nur für Ordner, die gelöscht werden. Die angemeldete Person braucht dafür das Recht „Besitz übernehmen“ (Domänen-Admins haben es).</span></label>
@@ -1144,7 +1162,7 @@
                             <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-3">
                                 <label class="flex items-start gap-2 text-xs font-semibold text-slate-200 cursor-pointer"><input type="checkbox" id="del-home-enabled" class="mt-0.5 accent-cyan-500"><span><i class="fa-solid fa-house-user text-cyan-400"></i> Basisordner</span></label>
                                 <div>
-                                    <label class="block text-[11px] text-slate-400 mb-1">Basispfade (UNC, einer pro Zeile) – nur darunter wird etwas gefunden</label>
+                                    <label for="del-home-roots" class="block text-[11px] text-slate-400 mb-1">Basispfade (UNC, einer pro Zeile) – nur darunter wird etwas gefunden</label>
                                     <textarea id="del-home-roots" rows="2" placeholder="\\server\freigabe$" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono focus:border-cyan-500 focus:outline-none"></textarea>
                                 </div>
                                 <label class="flex items-start gap-2 text-[11px] text-slate-400 cursor-pointer"><input type="checkbox" id="del-home-attr" class="mt-0.5 accent-cyan-500"><span>Pfad aus dem AD-Attribut <span class="font-mono text-slate-300">homeDirectory</span> berücksichtigen (nur wenn unter einem Basispfad)</span></label>
@@ -1153,8 +1171,8 @@
                         </div>
                         <p class="text-[11px] text-slate-500">Ordnerumleitung: gesucht wird <span class="font-mono">&lt;Basispfad&gt;\&lt;Benutzername&gt;</span>. Roamingprofil: nur Ordner mit einer der genannten Endungen, z. B. <span class="font-mono">&lt;Basispfad&gt;\&lt;Benutzername&gt;.V2</span>.</p>
                         <div class="flex gap-2">
-                            <button data-on-click="saveDeletionConfig()" class="btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white">Konfiguration speichern</button>
-                            <button data-on-click="testDeletionPaths()" class="px-4 py-2 bg-slate-900 border border-slate-800 text-cyan-400 rounded-xl text-xs font-medium hover:bg-slate-800"><i class="fa-solid fa-plug mr-1"></i> Verbindung zu den Basispfaden testen</button>
+                            <button data-on-click="saveDeletionConfig()" id="btn-save-deletion" class="btn-primary px-4 py-2 rounded-xl text-xs font-semibold text-white">Konfiguration speichern</button>
+                            <button data-on-click="testDeletionPaths()" id="btn-test-deletion" class="px-4 py-2 bg-slate-900 border border-slate-800 text-cyan-400 rounded-xl text-xs font-medium hover:bg-slate-800"><i class="fa-solid fa-plug mr-1"></i> Verbindung zu den Basispfaden testen</button>
                         </div>
                         <div id="del-test-result" class="space-y-1.5 text-xs font-mono"></div>
                     </div>
@@ -1175,9 +1193,9 @@
                             <table class="w-full text-left text-xs">
                                 <thead class="table-head">
                                     <tr>
-                                        <th class="p-3.5 w-8"><input type="checkbox" id="del-select-all" data-on-change="toggleSelectAllDeletion(this.checked)" title="Alle sichtbaren auswählen (max. 25)" class="accent-cyan-500"></th>
+                                        <th class="p-3.5 w-8"><input type="checkbox" id="del-select-all" data-on-change="toggleSelectAllDeletion(this.checked)" title="Alle sichtbaren auswählen (max. 25)" aria-label="Alle sichtbaren auswählen (max. 25)" class="accent-cyan-500"></th>
                                         <th class="p-3.5">Name</th>
-                                        <th class="p-3.5">sAMAccountName</th>
+                                        <th class="p-3.5">Anmeldename</th>
                                         <th class="p-3.5">Status</th>
                                         <th class="p-3.5 text-right">Aktion</th>
                                     </tr>
@@ -1203,9 +1221,9 @@
                         <p class="text-sm text-slate-300">Das Paket fasst zusammen, was für die Fehlersuche wichtig ist: Version, Einstellungen, Verbindung zum DC, Zertifikat, Datenordner, Geschwindigkeit und die letzten Warnungen und Fehler aus dem Protokoll.</p>
                         <ul class="privacy-facts">
                             <li class="privacy-fact"><i class="fa-solid fa-user-secret"></i><span>Anonym: Benutzer, OUs, Gruppen, Server, IP-Adressen, E-Mail-Adressen und Freigaben werden durch Platzhalter ersetzt (benutzer-1, ou-2, host-3 …). Die Zuordnung wird nirgends gespeichert.</span></li>
-                            <li class="privacy-fact"><i class="fa-solid fa-key"></i><span>Kennwörter, Tokens und Sitzungen sind nie enthalten.</span></li>
-                            <li class="privacy-fact"><i class="fa-solid fa-download"></i><span>Es wird nur heruntergeladen und nirgends hingeschickt. Du entscheidest, wem du es gibst.</span></li>
-                            <li class="privacy-fact"><i class="fa-solid fa-plug"></i><span>Für den Verbindungstest meldet sich das Programm kurz mit deinem Konto am DC an (wie bei jeder Seite – es gibt kein Dienstkonto).</span></li>
+                            <li class="privacy-fact"><i class="fa-solid fa-key"></i><span>Passwörter, Tokens und Sitzungen sind nie enthalten.</span></li>
+                            <li class="privacy-fact"><i class="fa-solid fa-download"></i><span>Es wird nur heruntergeladen und nirgends hingeschickt. Sie entscheiden, wem Sie es geben.</span></li>
+                            <li class="privacy-fact"><i class="fa-solid fa-plug"></i><span>Für den Verbindungstest meldet sich das Programm kurz mit Ihrem Konto am DC an (wie bei jeder Seite – es gibt kein Dienstkonto).</span></li>
                         </ul>
                         <div class="flex flex-wrap gap-3">
                             <button type="button" id="diag-preview-btn" data-on-click="previewDiagnose()" class="bg-slate-800 hover:bg-slate-700 px-4 py-2.5 rounded-lg text-sm font-semibold text-slate-200 transition-colors"><i class="fa-solid fa-eye mr-1"></i> Vorschau anzeigen</button>
@@ -1236,14 +1254,14 @@
                         <input type="search" id="manual-search" data-on-input="filterManual(this.value)" placeholder="Im Handbuch suchen" autocomplete="off" class="w-full sm:w-64 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100 text-xs focus:border-cyan-500 focus:outline-none">
                     </div>
                     <p id="manual-nohit" class="hidden text-xs text-slate-500">Keine Treffer.</p>
-                    <article id="manual-body" translate="no" data-on-click="manualClick(event)" class="manual card p-6 sm:p-8"><p class="text-xs text-slate-500">Handbuch wird geladen …</p></article>
+                    <article id="manual-body" translate="no" data-on-click="manualClick(event)" class="manual card p-6 sm:p-8"><p class="text-xs text-slate-500" translate="yes">Handbuch wird geladen …</p></article>
                 </div>
             </main>
     </div>
 
     <!-- Move User Modal -->
     <div id="palette" class="palette-backdrop hidden" data-on-click="onBackdrop(event, this, 'closePalette')">
-        <div class="palette-panel" role="dialog" aria-modal="true" aria-label="Schnellsuche">
+        <div class="palette-panel" role="dialog" aria-modal="true" aria-label="Schnellsuche" tabindex="-1">
             <div class="palette-input-row">
                 <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
                 <input type="text" id="palette-input" autocomplete="off" spellcheck="false" placeholder="Name, Anmeldename, E-Mail oder Seite …"
@@ -1255,26 +1273,27 @@
         </div>
     </div>
 
-    <div id="move-user-modal" class="modal-backdrop hidden">
-        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-2xl relative">
-            <h3 class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-folder-tree text-cyan-400"></i> Benutzer in andere OU verschieben</h3>
+    <div id="move-user-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="move-title">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-2xl relative" tabindex="-1">
+            <h3 id="move-title" class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-folder-tree text-cyan-400"></i> Benutzer in andere OU verschieben</h3>
             <p class="text-xs text-slate-400 -mt-3">Konto: <strong id="move-user-name" translate="no" class="font-mono text-slate-100"></strong></p>
             <input type="hidden" id="move-user-dn">
             <div>
-                <label class="block text-xs text-slate-400 mb-1.5">Ziel-OU wählen (Nur konfigurierte Ziel-OUs)</label>
+                <label for="move-target-ou" class="block text-xs text-slate-400 mb-1.5">Ziel-OU wählen (Nur konfigurierte Ziel-OUs)</label>
                 <select id="move-target-ou" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs font-mono focus:border-cyan-500 focus:outline-none"></select>
             </div>
             <div class="flex gap-2 pt-3 border-t border-slate-800">
-                <button data-on-click="hideElement('move-user-modal')" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-300">Abbrechen</button>
-                <button data-on-click="submitMoveUser()" class="btn-primary flex-1 py-2.5 rounded-xl text-xs text-white font-semibold">Verschieben</button>
+                <button type="button" data-on-click="closeModal('move-user-modal')" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-300">Abbrechen</button>
+                <button type="button" data-on-click="submitMoveUser()" id="btn-move-submit" class="btn-primary flex-1 py-2.5 rounded-xl text-xs text-white font-semibold">Verschieben</button>
             </div>
         </div>
     </div>
 
     <!-- Edit User Groups Modal -->
-    <div id="user-groups-modal" class="modal-backdrop hidden">
-        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto">
-            <h3 class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-user-group text-amber-400"></i> Gruppenmitgliedschaften verwalten</h3>
+    <div id="user-groups-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="groups-title">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto" tabindex="-1">
+            <h3 id="groups-title" class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-user-group text-amber-400"></i> Gruppenmitgliedschaften verwalten</h3>
+            <p class="text-xs text-slate-400 -mt-3">Konto: <strong id="groups-user-name" translate="no" class="font-mono text-slate-100"></strong></p>
             <input type="hidden" id="groups-user-dn">
             
             <p class="text-xs text-slate-400">Wählen Sie die Gruppen aus, in denen der Benutzer Mitglied sein soll (aus den konfigurierten Gruppen-OUs).</p>
@@ -1283,20 +1302,20 @@
             </div>
 
             <div class="flex gap-2 pt-3 border-t border-slate-800">
-                <button data-on-click="hideElement('user-groups-modal')" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-300">Abbrechen</button>
+                <button type="button" data-on-click="closeModal('user-groups-modal')" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-300">Abbrechen</button>
                 <button data-on-click="submitUpdateUserGroups()" class="flex-1 py-2.5 bg-amber-600 hover:bg-amber-500 rounded-xl text-xs text-white font-semibold shadow">Änderungen speichern</button>
             </div>
         </div>
     </div>
 
-    <div id="pwdreset-modal" class="modal-backdrop hidden">
-        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-2xl relative">
-            <h3 class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-key text-cyan-400"></i> Kennwort zurücksetzen</h3>
+    <div id="pwdreset-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pwdreset-title">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-2xl relative" tabindex="-1">
+            <h3 id="pwdreset-title" class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-key text-cyan-400"></i> Passwort zurücksetzen</h3>
             <p class="text-xs text-slate-400 -mt-3">Konto: <strong id="pwdreset-target-name" translate="no" class="font-mono text-slate-100"></strong></p>
             <input type="hidden" id="pwdreset-target-dn">
             
             <div>
-                <label class="block text-xs text-slate-400 mb-1">Passwort-Modus</label>
+                <label for="pwdreset-mode" class="block text-xs text-slate-400 mb-1">Passwort-Modus</label>
                 <select id="pwdreset-mode" data-on-change="togglePwdResetMode()" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs focus:border-cyan-500 focus:outline-none">
                     <option value="auto">Automatisches starkes Zufallspasswort</option>
                     <option value="manual">Neues Passwort manuell eingeben</option>
@@ -1305,19 +1324,21 @@
 
             <div id="pwdreset-manual-box" class="space-y-4 hidden">
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1">Neues Kennwort</label>
-                    <input type="password" id="pwdreset-new" placeholder="••••••••••••" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs focus:border-cyan-500 focus:outline-none">
+                    <label for="pwdreset-new" class="block text-xs text-slate-400 mb-1">Neues Passwort</label>
+                    <input type="password" id="pwdreset-new" autocomplete="new-password" data-on-input="clearFieldError(this)" placeholder="••••••••••••" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs focus:border-cyan-500 focus:outline-none">
+                    <p id="pwdreset-new-error" class="field-error hidden"></p>
                 </div>
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1">Kennwort bestätigen</label>
-                    <input type="password" id="pwdreset-confirm" placeholder="••••••••••••" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs focus:border-cyan-500 focus:outline-none">
+                    <label for="pwdreset-confirm" class="block text-xs text-slate-400 mb-1">Passwort bestätigen</label>
+                    <input type="password" id="pwdreset-confirm" autocomplete="new-password" data-on-input="clearFieldError(this)" placeholder="••••••••••••" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs focus:border-cyan-500 focus:outline-none">
+                    <p id="pwdreset-confirm-error" class="field-error hidden"></p>
                 </div>
             </div>
 
             <div class="space-y-2.5 pt-1 border-t border-slate-800">
                 <div class="flex items-center gap-2.5">
                     <input type="checkbox" id="pwdreset-force" checked class="w-4 h-4 rounded bg-slate-950 border-slate-800 text-cyan-600 focus:ring-cyan-500">
-                    <label for="pwdreset-force" class="text-xs text-slate-300">Benutzer muss Kennwort bei der nächsten Anmeldung ändern</label>
+                    <label for="pwdreset-force" class="text-xs text-slate-300">Benutzer muss Passwort bei der nächsten Anmeldung ändern</label>
                 </div>
                 <div class="flex items-center gap-2.5">
                     <input type="checkbox" id="pwdreset-unlock" class="w-4 h-4 rounded bg-slate-950 border-slate-800 text-cyan-600 focus:ring-cyan-500">
@@ -1326,14 +1347,14 @@
             </div>
 
             <div class="flex gap-2 pt-3 border-t border-slate-800">
-                <button data-on-click="hideElement('pwdreset-modal')" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-300">Abbrechen</button>
-                <button data-on-click="submitPwdReset()" class="btn-primary flex-1 py-2.5 rounded-xl text-xs text-white font-semibold">Zurücksetzen</button>
+                <button type="button" data-on-click="closeModal('pwdreset-modal')" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-300">Abbrechen</button>
+                <button type="button" data-on-click="submitPwdReset()" id="btn-pwdreset-submit" class="btn-primary flex-1 py-2.5 rounded-xl text-xs text-white font-semibold">Zurücksetzen</button>
             </div>
         </div>
     </div>
 
-    <div id="result-modal" class="modal-backdrop hidden">
-        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl text-center relative overflow-hidden">
+    <div id="result-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="res-title">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl text-center relative overflow-hidden" tabindex="-1">
             <div class="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto text-xl"><i class="fa-solid fa-check"></i></div>
             <h3 id="res-title" class="text-lg font-bold text-slate-100">Aktion erfolgreich durchgeführt!</h3>
             <div class="p-4 bg-slate-950 rounded-xl border border-slate-800 text-left space-y-2 text-xs font-mono">
@@ -1351,7 +1372,7 @@
     </div>
 
     <div id="reports-delete-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="rep-del-title">
-        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl relative">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl relative" tabindex="-1">
             <h3 id="rep-del-title" class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-trash-can text-rose-400"></i> Einträge löschen</h3>
             <p id="rep-del-text" class="text-sm text-slate-300"></p>
             <p class="text-xs text-slate-400">Gelöschte Einträge lassen sich nicht wiederherstellen. Das Löschen selbst wird in den Änderungen vermerkt.</p>
@@ -1366,8 +1387,8 @@
         </div>
     </div>
 
-    <div id="privacy-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
-        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+    <div id="privacy-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="privacy-title" data-modal-focus="panel">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto" tabindex="-1">
             <h3 id="privacy-title" class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-user-shield text-emerald-400"></i> Datenschutz</h3>
             <p class="text-sm text-slate-300">SAMONBOARDING läuft vollständig in Ihrem eigenen Netz. Es werden keine Daten an Dritte oder in die Cloud übertragen.</p>
             <div class="space-y-2.5">
@@ -1381,60 +1402,60 @@
                 <label for="privacy-sam" class="field-label">Auskunft nach Art. 15 DSGVO</label>
                 <p class="text-xs text-slate-400">Alles, was SAMONBOARDING selbst über ein Konto gespeichert hat, als JSON-Datei. Vor der Herausgabe prüfen.</p>
                 <div class="flex gap-2">
-                    <input type="text" id="privacy-sam" placeholder="sAMAccountName" autocomplete="off" data-on-keydown="onEnter(event, 'downloadPrivacyReport')" class="flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono focus:border-cyan-500 focus:outline-none">
+                    <input type="text" id="privacy-sam" placeholder="Anmeldename" autocomplete="off" data-on-keydown="onEnter(event, 'downloadPrivacyReport')" class="flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono focus:border-cyan-500 focus:outline-none">
                     <button type="button" id="privacy-report-btn" data-on-click="downloadPrivacyReport()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-200 font-medium whitespace-nowrap"><i class="fa-solid fa-download mr-1"></i> Herunterladen</button>
                 </div>
             </div>
-            <p class="text-[11px] text-slate-500">Ausführlich, mit Vorlage für das Verzeichnis von Verarbeitungstätigkeiten: <span translate="no" class="font-mono">DATENSCHUTZ.de.md</span> im Programmordner.</p>
+            <p class="text-[11px] text-slate-500">Ausführlich, mit Vorlage für das Verzeichnis von Verarbeitungstätigkeiten: <span translate="no" class="font-mono only-de">DATENSCHUTZ.de.md</span><span translate="no" class="font-mono only-en">DATA-PROTECTION.md</span> im Programmordner.</p>
             <button type="button" data-on-click="closePrivacy()" class="w-full py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-300">Schließen</button>
         </div>
     </div>
 
-    <div id="news-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="news-title">
-        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+    <div id="news-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="news-title" data-modal-focus="panel">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto" tabindex="-1">
             <h3 id="news-title" class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-bullhorn text-cyan-400"></i> Neuigkeiten</h3>
             <div id="news-list" class="space-y-4 text-sm text-slate-300"><p class="text-xs text-slate-500">Wird geladen …</p></div>
             <button type="button" data-on-click="closeNews()" class="w-full py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-300">Schließen</button>
         </div>
     </div>
 
-    <div id="restore-modal" class="modal-backdrop hidden">
-        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto">
-            <h3 class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-clock-rotate-left text-emerald-400"></i> Konto wiederherstellen</h3>
+    <div id="restore-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="restore-title">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto" tabindex="-1">
+            <h3 id="restore-title" class="text-lg font-bold text-slate-100 flex items-center gap-2"><i class="fa-solid fa-clock-rotate-left text-emerald-400"></i> Konto wiederherstellen</h3>
             <div id="restore-body" class="space-y-4 text-sm text-slate-300"></div>
             <div class="flex gap-2 pt-3 border-t border-slate-800">
-                <button data-on-click="closeRestore()" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-300">Abbrechen</button>
+                <button type="button" data-on-click="closeRestore()" class="flex-1 py-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-slate-300">Abbrechen</button>
                 <button id="restore-exec-btn" data-on-click="executeRestore()" disabled class="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-xl text-xs text-white font-semibold">Wiederherstellen</button>
             </div>
         </div>
     </div>
 
-    <div id="template-modal" class="modal-backdrop hidden">
-        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto">
+    <div id="template-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="modal-panel bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 space-y-5 shadow-2xl relative max-h-[90vh] overflow-y-auto" tabindex="-1">
             <h3 id="modal-title" class="text-lg font-bold text-slate-100">Template bearbeiten</h3>
             <input type="hidden" id="tpl-edit-id">
             
             <div class="space-y-4">
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1">Template Name *</label>
+                    <label for="tpl-name" class="block text-xs text-slate-400 mb-1">Template Name *</label>
                     <input type="text" id="tpl-name" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs">
                 </div>
                 <div class="grid grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-xs text-slate-400 mb-1">Username Makro</label>
+                        <label for="tpl-naming" class="block text-xs text-slate-400 mb-1">Username Makro</label>
                         <input type="text" id="tpl-naming" placeholder="%LASTNAME%%FIRSTNAME%[3]" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs font-mono">
                     </div>
                     <div>
-                        <label class="block text-xs text-slate-400 mb-1">Ziel OU (DN)</label>
+                        <label for="tpl-ou" class="block text-xs text-slate-400 mb-1">Ziel OU (DN)</label>
                         <input type="text" id="tpl-ou" placeholder="OU=Users,DC=dom,DC=local" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs font-mono">
                     </div>
                 </div>
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1">Oder OU aus AD-Liste wählen</label>
+                    <label for="tpl-ou-select" class="block text-xs text-slate-400 mb-1">Oder OU aus AD-Liste wählen</label>
                     <select id="tpl-ou-select" data-on-change="copyValue('tpl-ou', this.value)" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs"></select>
                 </div>
                 <div>
-                    <label class="block text-xs text-slate-400 mb-1">E-Mail-Adresse / Postfach</label>
+                    <label for="tpl-mail-mode" class="block text-xs text-slate-400 mb-1">E-Mail-Adresse / Postfach</label>
                     <select id="tpl-mail-mode" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs">
                         <option value="required">Eigener Mailserver ohne Exchange: E-Mail-Adresse ist Pflichtfeld</option>
                         <option value="optional">E-Mail-Adresse optional (darf leer bleiben)</option>
@@ -1446,14 +1467,14 @@
                 </div>
                 <div class="grid grid-cols-2 gap-4">
                     <div>
-                        <label class="block text-xs text-slate-400 mb-1">Passwort-Modus</label>
+                        <label for="tpl-pwd-mode" class="block text-xs text-slate-400 mb-1">Passwort-Modus</label>
                         <select id="tpl-pwd-mode" data-on-change="togglePwdMode()" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs">
                             <option value="random">Automatisches Zufallspasswort</option>
                             <option value="static">Festes Standardpasswort</option>
                         </select>
                     </div>
                     <div id="static-pwd-box" class="hidden">
-                        <label class="block text-xs text-slate-400 mb-1">Standardpasswort</label>
+                        <label for="tpl-static-pwd" class="block text-xs text-slate-400 mb-1">Standardpasswort</label>
                         <input type="text" id="tpl-static-pwd" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-slate-100 text-xs font-mono">
                     </div>
                 </div>
@@ -1464,66 +1485,66 @@
                     </div>
                     <div class="flex items-center gap-2">
                         <input type="checkbox" id="tpl-never-expire" class="w-4 h-4 rounded bg-slate-950 border-slate-800 text-cyan-600">
-                        <label for="tpl-never-expire" class="text-xs text-slate-300">Kennwort läuft nie ab (Password never expires)</label>
+                        <label for="tpl-never-expire" class="text-xs text-slate-300">Passwort läuft nie ab (Password never expires)</label>
                     </div>
                 </div>
                 
                 <div class="pt-2 border-t border-slate-800">
                     <h4 class="font-bold text-cyan-400 text-xs mb-3">RSAT / Zusätzliche AD-Attribute</h4>
                     <div class="grid grid-cols-3 gap-3 text-xs">
-                        <div><label class="block text-slate-400 mb-1">Initialen</label><input type="text" id="tpl-initials" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Anzeigename</label><input type="text" id="tpl-displayname" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Büro</label><input type="text" id="tpl-office" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Telefon</label><input type="text" id="tpl-telephone" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">E-Mail (Template)</label><input type="text" id="tpl-mail" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Webseite</label><input type="text" id="tpl-website" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Straße</label><input type="text" id="tpl-street" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Postfach</label><input type="text" id="tpl-pobox" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">PLZ</label><input type="text" id="tpl-postalcode" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Ort</label><input type="text" id="tpl-city" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Bundesland</label><input type="text" id="tpl-state" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-initials" class="block text-slate-400 mb-1">Initialen</label><input type="text" id="tpl-initials" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-displayname" class="block text-slate-400 mb-1">Anzeigename</label><input type="text" id="tpl-displayname" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-office" class="block text-slate-400 mb-1">Büro</label><input type="text" id="tpl-office" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-telephone" class="block text-slate-400 mb-1">Telefon</label><input type="text" id="tpl-telephone" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-mail" class="block text-slate-400 mb-1">E-Mail (Template)</label><input type="text" id="tpl-mail" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-website" class="block text-slate-400 mb-1">Webseite</label><input type="text" id="tpl-website" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-street" class="block text-slate-400 mb-1">Straße</label><input type="text" id="tpl-street" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-pobox" class="block text-slate-400 mb-1">Postfach</label><input type="text" id="tpl-pobox" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-postalcode" class="block text-slate-400 mb-1">PLZ</label><input type="text" id="tpl-postalcode" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-city" class="block text-slate-400 mb-1">Ort</label><input type="text" id="tpl-city" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-state" class="block text-slate-400 mb-1">Bundesland</label><input type="text" id="tpl-state" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div>
-                            <label class="block text-slate-400 mb-1">Land</label>
-                            <select id="tpl-country-select" data-on-change="copyValue('tpl-country', this.value)" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 mb-1"></select>
+                            <label for="tpl-country" class="block text-slate-400 mb-1">Land</label>
+                            <select id="tpl-country-select" data-on-change="copyValue('tpl-country', this.value)" aria-label="Land aus der Liste wählen" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 mb-1"></select>
                             <input type="text" id="tpl-country" placeholder="z. B. Deutschland" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100">
                         </div>
-                        <div><label class="block text-slate-400 mb-1">Tel. Privat</label><input type="text" id="tpl-homephone" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Mobiltelefon</label><input type="text" id="tpl-mobile" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Fax</label><input type="text" id="tpl-fax" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">IP-Telefon</label><input type="text" id="tpl-ipphone" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Stellenbezeichnung</label><input type="text" id="tpl-title" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Abteilung</label><input type="text" id="tpl-dept" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
-                        <div><label class="block text-slate-400 mb-1">Firma</label><input type="text" id="tpl-company" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-homephone" class="block text-slate-400 mb-1">Tel. Privat</label><input type="text" id="tpl-homephone" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-mobile" class="block text-slate-400 mb-1">Mobiltelefon</label><input type="text" id="tpl-mobile" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-fax" class="block text-slate-400 mb-1">Fax</label><input type="text" id="tpl-fax" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-ipphone" class="block text-slate-400 mb-1">IP-Telefon</label><input type="text" id="tpl-ipphone" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-title" class="block text-slate-400 mb-1">Stellenbezeichnung</label><input type="text" id="tpl-title" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-dept" class="block text-slate-400 mb-1">Abteilung</label><input type="text" id="tpl-dept" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div><label for="tpl-company" class="block text-slate-400 mb-1">Firma</label><input type="text" id="tpl-company" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                         <div class="col-span-2">
-                            <label class="block text-slate-400 mb-1">Vorgesetzter (Manager DN)</label>
-                            <select id="tpl-manager-select" data-on-change="copyValue('tpl-manager', this.value)" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 mb-1"></select>
+                            <label for="tpl-manager" class="block text-slate-400 mb-1">Vorgesetzter (Manager DN)</label>
+                            <select id="tpl-manager-select" data-on-change="copyValue('tpl-manager', this.value)" aria-label="Vorgesetzten aus den AD-Benutzern wählen" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 mb-1"></select>
                             <input type="text" id="tpl-manager" placeholder="CN=Boss,...,DC=..." class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 font-mono">
                         </div>
                         <div class="col-span-3 pt-2 border-t border-slate-800/70">
                             <h5 class="font-semibold text-slate-300 mb-2">Profil (wie im RSAT-Reiter „Profil“)</h5>
                             <div class="grid grid-cols-2 gap-3">
-                                <div><label class="block text-slate-400 mb-1">Profilpfad</label><input type="text" id="tpl-profile" placeholder="\\server\profiles$\%username%" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 font-mono"></div>
-                                <div><label class="block text-slate-400 mb-1">Anmeldeskript</label><input type="text" id="tpl-script" placeholder="logon.bat" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 font-mono"></div>
+                                <div><label for="tpl-profile" class="block text-slate-400 mb-1">Profilpfad</label><input type="text" id="tpl-profile" placeholder="\\server\profiles$\%username%" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 font-mono"></div>
+                                <div><label for="tpl-script" class="block text-slate-400 mb-1">Anmeldeskript</label><input type="text" id="tpl-script" placeholder="logon.bat" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 font-mono"></div>
                             </div>
                             <div class="mt-3 p-3 rounded-xl border border-slate-800 bg-slate-950/50 space-y-2">
                                 <div class="font-semibold text-slate-300">Basisordner</div>
                                 <label class="flex items-center gap-2 text-slate-300 cursor-pointer"><input type="radio" name="tpl-home-mode" id="tpl-home-mode-local" value="local" checked data-on-change="toggleHomeMode()" class="accent-cyan-500"> Lokaler Pfad</label>
                                 <label class="flex items-center gap-2 text-slate-300 cursor-pointer"><input type="radio" name="tpl-home-mode" id="tpl-home-mode-connect" value="connect" data-on-change="toggleHomeMode()" class="accent-cyan-500"> Verbinden von
-                                    <select id="tpl-homedrive" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-slate-100 font-mono"></select>
+                                    <select id="tpl-homedrive" aria-label="Laufwerksbuchstabe" class="bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-slate-100 font-mono"></select>
                                     <span class="text-slate-400">Mit (Pfad):</span>
                                 </label>
-                                <input type="text" id="tpl-homedir" placeholder="\\server\home$\%username%" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 font-mono">
+                                <input type="text" id="tpl-homedir" aria-label="Pfad des Basisordners" placeholder="\\server\home$\%username%" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100 font-mono">
                                 <p class="text-[11px] text-slate-500"><span class="font-mono">%username%</span> wird beim Anlegen durch den Benutzernamen ersetzt. Ein Laufwerk braucht einen Netzwerkpfad (\\server\freigabe\…). Ohne die folgende Option wird nur das AD-Attribut gesetzt.</p>
                                 <label class="flex items-start gap-2 text-slate-300 cursor-pointer"><input type="checkbox" id="tpl-home-create" class="accent-cyan-500 mt-0.5"> <span>Ordner beim Anlegen des Benutzers automatisch erstellen und dem Konto Vollzugriff geben (nur der letzte Ordner; der übergeordnete Ordner muss existieren; ein vorhandener Ordner wird nicht verändert)</span></label>
                             </div>
                         </div>
-                        <div class="col-span-3"><label class="block text-slate-400 mb-1">Anmerkungen / Info</label><input type="text" id="tpl-notes" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
+                        <div class="col-span-3"><label for="tpl-notes" class="block text-slate-400 mb-1">Anmerkungen / Info</label><input type="text" id="tpl-notes" class="w-full bg-slate-950 border border-slate-800 rounded-lg p-2 text-slate-100"></div>
                     </div>
                 </div>
 
                 <div class="pt-2 border-t border-slate-800">
-                    <label class="block text-xs text-slate-400 mb-1">AD Gruppen zuweisen (Haken setzen)</label>
-                    <div id="tpl-groups"></div>
+                    <label id="tpl-groups-label" class="block text-xs text-slate-400 mb-1">AD Gruppen zuweisen (Haken setzen)</label>
+                    <div id="tpl-groups" role="group" aria-labelledby="tpl-groups-label"></div>
                 </div>
             </div>
 

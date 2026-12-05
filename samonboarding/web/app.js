@@ -155,45 +155,80 @@ let globalAllowedTargetOus = [];
 const I18N = (() => {
     try { return JSON.parse(document.getElementById('i18n-data').textContent); } catch(e) { return {exact: {}, patterns: []}; }
 })();
+// Placeholders are AD data by default (an account called "Neu" or a template called "Benutzer" must not become
+// "New"/"User"). Only the slots listed in textSlots receive fixed texts of the program (labels, reasons, error
+// messages) and are translated like any other text.
+const I18N_TEXT_SLOTS = I18N.textSlots || {};
 const I18N_PATTERNS = (I18N.patterns || []).map(([de, en]) => {
     const parts = String(de).split(/\{(\d+)\}/);
-    let src = '^', order = [];
+    let src = '^';
+    const order = [], lits = [];
     parts.forEach((part, i) => {
         if (i % 2) { src += '([\\s\\S]+?)'; order.push(Number(part)); }
-        else src += part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        else { src += part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); lits.push(part); }
     });
-    return {re: new RegExp(src + '$'), en: String(en), order: order, weight: parts.filter((x, i) => !(i % 2)).join('').length};
+    return {re: new RegExp(src + '$'), en: String(en), order: order, lits: lits, text: new Set(I18N_TEXT_SLOTS[de] || []),
+        weight: lits.join('').length};
 }).sort((a, b) => b.weight - a.weight);
+// Longer texts are only looked up exactly: the lazy groups of the patterns backtrack polynomially (seconds for 10,000
+// characters), and no message of the program with placeholders is that long
+const I18N_MAX_PATTERN = 1000;
 let uiLang = 'de';
 
-function trCore(text, depth) {
-    if (Object.prototype.hasOwnProperty.call(I18N.exact || {}, text)) return I18N.exact[text];
-    if (depth > 3) return null;
-    for (const p of I18N_PATTERNS) {
-        const m = p.re.exec(text);
-        if (!m) continue;
-        const values = [];
-        p.order.forEach((idx, i) => { const v = m[i + 1]; const t = trCore(v, depth + 1); values[idx] = t === null ? v : t; });
-        return p.en.replace(/\{(\d+)\}/g, (_, i) => values[Number(i)] !== undefined ? values[Number(i)] : '');
+// Cheap check before the regular expression: the fixed parts of the pattern appear in order (most patterns fail here)
+function i18nMayMatch(p, text) {
+    const lits = p.lits;
+    if (lits.length === 1) return text === lits[0];
+    if (!text.startsWith(lits[0]) || !text.endsWith(lits[lits.length - 1])) return false;
+    let pos = lits[0].length;
+    for (let i = 1; i < lits.length - 1; i++) {
+        const at = text.indexOf(lits[i], pos + 1);
+        if (at < 0) return false;
+        pos = at + lits[i].length;
     }
-    return trFallback(text, depth);
+    return text.length - lits[lits.length - 1].length > pos;
 }
 
-// Composite lines: '- item', 'A · B', 'Name: message' (the left part stays if unknown)
-function trFallback(text, depth) {
+// A whole message (not a short word that could just as well be a name): ends like a sentence or has several words
+function i18nSentence(text) {
+    return /[.!?…]$/.test(text) || text.trim().split(/\s+/).length >= 4;
+}
+
+// data = true: the text is a value inside a sentence (placeholder, list item, part of a line). It is only
+// translated if it is a whole message itself - never a short exact entry such as "Neu" or "Benutzer".
+function trCore(text, depth, data) {
+    if (Object.prototype.hasOwnProperty.call(I18N.exact || {}, text)) return !data || i18nSentence(text) ? I18N.exact[text] : null;
+    if (depth > 3) return null;
+    if (text.length <= I18N_MAX_PATTERN) {
+        for (const p of I18N_PATTERNS) {
+            if (!i18nMayMatch(p, text)) continue;
+            const m = p.re.exec(text);
+            if (!m) continue;
+            const values = [];
+            p.order.forEach((idx, i) => { const v = m[i + 1]; const t = trCore(v, depth + 1, !p.text.has(idx)); values[idx] = t === null ? v : t; });
+            return p.en.replace(/\{(\d+)\}/g, (_, i) => values[Number(i)] !== undefined ? values[Number(i)] : '');
+        }
+    }
+    return trFallback(text, depth, data);
+}
+
+// Composite lines: '- item', 'A · B', 'Name: message' (the left part stays if unknown). List items and the parts
+// of a line inside a sentence are data (names in a confirmation, "- Benutzer" stays as it is).
+function trFallback(text, depth, data) {
+    const inner = data || depth > 0;
     if (text.startsWith('- ')) {
-        const rest = trCore(text.slice(2), depth + 1);
+        const rest = trCore(text.slice(2), depth + 1, true);
         return rest === null ? null : '- ' + rest;
     }
     if (text.includes(' · ')) {
         const parts = text.split(' · ');
-        const done = parts.map(p => trCore(p, depth + 1));
+        const done = parts.map(p => trCore(p, depth + 1, true));
         if (done.some(d => d !== null)) return parts.map((p, i) => done[i] === null ? p : done[i]).join(' · ');
     }
     const cut = text.indexOf(': ');
     if (cut > 0) {
-        const left = text.slice(0, cut), right = trCore(text.slice(cut + 2), depth + 1);
-        if (right !== null) { const l = trCore(left, depth + 1); return (l === null ? left : l) + ': ' + right; }
+        const left = text.slice(0, cut), right = trCore(text.slice(cut + 2), depth + 1, inner);
+        if (right !== null) { const l = trCore(left, depth + 1, inner); return (l === null ? left : l) + ': ' + right; }
     }
     return null;
 }
@@ -350,12 +385,112 @@ if (typeof window !== 'undefined' && window.document) {
 // ---------------------------------------------------------------
 // UI: mobile sidebar, messages, user initials
 // ---------------------------------------------------------------
+// Narrow screens: the sidebar slides in over the page. While it is closed the CSS hides it (visibility), so it is
+// not in the Tab order; when it opens, the focus moves into it, and back to the menu button when it closes.
+function sidebarOffCanvas() {
+    try { return !!(window.matchMedia && window.matchMedia('(max-width: 1023px)').matches); } catch(e) { return false; }
+}
 function toggleSidebar(open) {
     const bar = document.getElementById('app-sidebar');
     const scrim = document.getElementById('sidebar-scrim');
+    const wasOpen = !!(bar && bar.classList && bar.classList.contains('is-open'));
     if(bar && bar.classList) bar.classList.toggle('is-open', !!open);
     if(scrim && scrim.classList) scrim.classList.toggle('is-open', !!open);
+    if(!sidebarOffCanvas() || !!open === wasOpen) return;
+    const menuBtn = document.getElementById('sidebar-open-btn');
+    if(open) {
+        const close = bar && bar.querySelector ? bar.querySelector('.sidebar-close') : null;
+        if(close && close.focus) close.focus();
+    } else if(menuBtn && menuBtn.focus && bar && bar.contains && bar.contains(document.activeElement)) {
+        menuBtn.focus();  // only if the focus was in the sidebar, which is hidden now (otherwise it stays where it is)
+    }
 }
+
+// ---------------------------------------------------------------
+// Dialogs: one helper for all. openModal focuses the first field, keeps Tab inside the dialog, closes it with
+// Escape (not the result window with the one-time password) and closeModal returns the focus to the opener.
+// ---------------------------------------------------------------
+const MODAL_FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const MODAL_FIELDS = 'input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])';
+// Escape runs the dialog's own close function (it also resets its state); the result window shows a one-time
+// password and is closed only with its button
+const MODAL_CLOSE = {
+    'template-modal': () => closeTemplateModal(),
+    'restore-modal': () => closeRestore(),
+    'reports-delete-modal': () => closeReportsDelete(),
+    'privacy-modal': () => closePrivacy(),
+    'news-modal': () => closeNews(),
+    'palette': () => closePalette(),
+    'result-modal': null,
+};
+const modalStack = [];  // [{id, opener}], the last one is on top
+
+function modalVisible(el) {
+    if(!el || (el.closest && el.closest('.hidden'))) return false;
+    return typeof el.getClientRects !== 'function' || el.getClientRects().length > 0;
+}
+function modalFocusables(box) {
+    return box && box.querySelectorAll ? [...box.querySelectorAll(MODAL_FOCUSABLE)].filter(modalVisible) : [];
+}
+function openModal(id, opener) {
+    const box = document.getElementById(id);
+    if(!box) return;
+    const already = modalStack.findIndex(m => m.id === id);
+    if(already >= 0) modalStack.splice(already, 1);
+    const from = opener && opener.nodeType === 1 ? opener : document.activeElement;
+    modalStack.push({id, opener: already >= 0 ? null : from});
+    box.classList.remove('hidden');
+    // Informational dialogs (no field to fill in) focus the panel itself: the content starts at the top
+    const panel = box.querySelector ? box.querySelector('.modal-panel, .palette-panel') : null;
+    const field = box.dataset && box.dataset.modalFocus === 'panel' ? null : [...(box.querySelectorAll ? box.querySelectorAll(MODAL_FIELDS) : [])].find(modalVisible);
+    const target = field || (panel && panel.hasAttribute && panel.hasAttribute('tabindex') ? panel : modalFocusables(box)[0]);
+    if(target && target.focus) target.focus();
+}
+function closeModal(id) {
+    const box = document.getElementById(id);
+    if(box && box.classList) box.classList.add('hidden');
+    const at = modalStack.findIndex(m => m.id === id);
+    if(at < 0) return;
+    const [entry] = modalStack.splice(at, 1);
+    const back = entry.opener;
+    if(!back || !back.focus || back.isConnected === false) return;
+    // opened from the sidebar on a narrow screen: the sidebar is closed meanwhile, the menu button takes the focus
+    const bar = back.closest ? back.closest('#app-sidebar') : null;
+    if(bar && sidebarOffCanvas() && !bar.classList.contains('is-open')) {
+        const menu = document.getElementById('sidebar-open-btn');
+        if(menu && menu.focus) menu.focus();
+        return;
+    }
+    if(modalVisible(back)) back.focus();
+}
+function modalKeydown(e) {
+    const top = modalStack[modalStack.length - 1];
+    if(!top) {
+        if(e.key === 'Escape' && sidebarOffCanvas()) {
+            const bar = document.getElementById('app-sidebar');
+            if(bar && bar.classList && bar.classList.contains('is-open')) toggleSidebar(false);
+        }
+        return;
+    }
+    const box = document.getElementById(top.id);
+    if(!box || box.classList.contains('hidden')) { modalStack.pop(); return; }
+    if(e.key === 'Escape') {
+        if(e.defaultPrevented) return;  // already handled (quick search)
+        e.preventDefault();
+        const close = Object.prototype.hasOwnProperty.call(MODAL_CLOSE, top.id) ? MODAL_CLOSE[top.id] : () => closeModal(top.id);
+        if(close) close();
+        return;
+    }
+    if(e.key !== 'Tab') return;
+    const items = modalFocusables(box);
+    if(!items.length) { e.preventDefault(); return; }
+    const first = items[0], last = items[items.length - 1];
+    const active = document.activeElement;
+    const known = items.includes(active);  // not known: outside, or the panel itself (focused when opened)
+    if(e.shiftKey && (!known || active === first)) { e.preventDefault(); last.focus(); }
+    else if(!e.shiftKey && (active === last || !known && !box.contains(active))) { e.preventDefault(); first.focus(); }
+}
+if(typeof document !== 'undefined' && document.addEventListener) document.addEventListener('keydown', modalKeydown);
 
 function toastKind(text) {
     const t = String(text).toLowerCase();
@@ -675,7 +810,7 @@ async function repairReferences() {
     try {
         const res = await fetch('/api/references/repair', {method: 'POST'});
         const data = await res.json().catch(() => ({}));
-        if(!res.ok) { showToast(data.detail || 'Verweise konnten nicht angepasst werden.', 'error'); return; }
+        if(!res.ok) { showToast(detailText(data.detail) || 'Verweise konnten nicht angepasst werden.', 'error'); return; }
         showToast('Verweise angepasst: ' + (data.fixed || []).length, 'success');
         await refreshAllLdapData(true);
     } catch(e) {
@@ -841,9 +976,8 @@ async function loadSmtpConfig() {
     }
 }
 
-async function saveSmtpConfig() {
-    if(currentUserRole !== "Administrator") return alert("Keine Berechtigung.");
-    const data = {
+function smtpFormData() {
+    return {
         enabled: document.getElementById('smtp-enabled').checked,
         displayName: document.getElementById('smtp-displayname').value,
         host: document.getElementById('smtp-host').value,
@@ -858,12 +992,31 @@ async function saveSmtpConfig() {
         notifyUserMgmt: document.getElementById('smtp-notify-usermgmt').checked,
         notifyDeletion: document.getElementById('smtp-notify-deletion').checked
     };
+}
+
+// With notifications on (and always for the test mail) a server and a valid sender address are needed - the
+// server checks the same
+const SMTP_ADDRESS_RE = /^[^@\s,;<>"]+@[^@\s,;<>"]+$/;
+function checkSmtpForm(data, sending) {
+    const problems = [];
+    if(sending || data.enabled) {
+        if(!String(data.host || '').trim()) problems.push(['smtp-host', 'Bitte den SMTP-Server eintragen.']);
+        if(!SMTP_ADDRESS_RE.test(String(data.fromEmail || '').trim())) problems.push(['smtp-from', 'Bitte eine gültige Absender-Adresse eintragen.']);
+    }
+    return showFieldErrors(['smtp-host', 'smtp-from'], problems);
+}
+
+function saveSmtpConfig() { return busyRun('smtp-save', 'btn-save-smtp', 'Wird gespeichert …', _saveSmtpConfig); }
+async function _saveSmtpConfig() {
+    if(currentUserRole !== "Administrator") return alert("Keine Berechtigung.");
+    const data = smtpFormData();
+    if(!checkSmtpForm(data, false)) return;
     const res = await fetch('/api/smtp-config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data) });
     if(res.ok) {
         alert("SMTP-Einstellungen erfolgreich gespeichert!");
     } else {
-        const err = await res.json();
-        alert(err.detail || "Fehler beim Speichern der SMTP-Einstellungen.", 'error');
+        const err = await res.json().catch(() => ({}));
+        alert(detailText(err.detail) || "Fehler beim Speichern der SMTP-Einstellungen.", 'error');
     }
 }
 
@@ -886,6 +1039,7 @@ function applyMailMode() {
     input.required = mode === 'required';
     if(label) label.textContent = mode === 'required' ? 'E-Mail-Adresse *' : 'E-Mail-Adresse (optional)';
     if(hidden) input.value = '';
+    if(mode !== 'required') clearFieldError('hire-mail');
 }
 
 function exchangeFormData() {
@@ -918,19 +1072,21 @@ async function loadExchangeConfig() {
     } catch(e) {}
 }
 
-async function saveExchangeConfig() {
+function saveExchangeConfig() { return busyRun('exchange-save', 'btn-save-exchange', 'Wird gespeichert …', _saveExchangeConfig); }
+async function _saveExchangeConfig() {
     if(currentUserRole !== "Administrator") return alert("Keine Berechtigung.");
     const res = await fetch('/api/exchange-config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(exchangeFormData()) });
-    const result = await res.json();
+    const result = await res.json().catch(() => ({}));
     if(res.ok) {
         alert("Exchange-Einstellungen gespeichert!");
         await loadExchangeConfig();
     } else {
-        alert(result.detail || "Fehler beim Speichern.", 'error');
+        alert(detailText(result.detail) || "Fehler beim Speichern.", 'error');
     }
 }
 
-async function testExchangeConfig() {
+function testExchangeConfig() { return busyRun('exchange-test', 'btn-test-exchange', 'Wird geprüft …', _testExchangeConfig); }
+async function _testExchangeConfig() {
     if(currentUserRole !== "Administrator") return alert("Keine Berechtigung.");
     const status = document.getElementById('ex-status');
     status.textContent = 'Verbindung wird geprüft...';
@@ -942,7 +1098,7 @@ async function testExchangeConfig() {
         status.textContent = 'Verbindungsfehler.';
         return;
     }
-    status.textContent = res.ok ? (result.message || 'Verbindung steht.') : (result.detail || 'Verbindung fehlgeschlagen.');
+    status.textContent = res.ok ? (result.message || 'Verbindung steht.') : (detailText(result.detail) || 'Verbindung fehlgeschlagen.');
 }
 
 async function loadMailDetect() {
@@ -986,7 +1142,8 @@ async function loadOffboardingConfig() {
     }
 }
 
-async function saveOffboardingConfig() {
+function saveOffboardingConfig() { return busyRun('offboard-config', 'btn-save-offboard', 'Wird gespeichert …', _saveOffboardingConfig); }
+async function _saveOffboardingConfig() {
     const srcSel = document.getElementById('off-cfg-source');
     const sourceOus = srcSel ? adTreeGetSelected(srcSel.id) : [];
 
@@ -999,8 +1156,8 @@ async function saveOffboardingConfig() {
         alert("Offboarding-Konfiguration erfolgreich gespeichert!");
         await refreshAllLdapData();
     } else {
-        const err = await res.json();
-        alert(err.detail || "Fehler beim Speichern der Konfiguration.", 'error');
+        const err = await res.json().catch(() => ({}));
+        alert(detailText(err.detail) || "Fehler beim Speichern der Konfiguration.", 'error');
     }
 }
 
@@ -1017,7 +1174,8 @@ async function loadPwdResetConfig() {
     }
 }
 
-async function savePwdResetConfig() {
+function savePwdResetConfig() { return busyRun('pwdreset-config', 'btn-save-pwdreset', 'Wird gespeichert …', _savePwdResetConfig); }
+async function _savePwdResetConfig() {
     const srcSel = document.getElementById('pwdreset-cfg-source');
     const sourceOus = srcSel ? adTreeGetSelected(srcSel.id) : [];
 
@@ -1027,8 +1185,8 @@ async function savePwdResetConfig() {
         alert("Passwort-Reset Konfiguration erfolgreich gespeichert!");
         await refreshAllLdapData();
     } else {
-        const err = await res.json();
-        alert(err.detail || "Fehler beim Speichern der Konfiguration.", 'error');
+        const err = await res.json().catch(() => ({}));
+        alert(detailText(err.detail) || "Fehler beim Speichern der Konfiguration.", 'error');
     }
 }
 
@@ -1055,7 +1213,8 @@ async function loadUserMgmtConfig() {
     }
 }
 
-async function saveUserMgmtConfig() {
+function saveUserMgmtConfig() { return busyRun('usermgmt-config', 'btn-save-usermgmt', 'Wird gespeichert …', _saveUserMgmtConfig); }
+async function _saveUserMgmtConfig() {
     const srcSel = document.getElementById('usermgmt-cfg-source');
     const tgtSel = document.getElementById('usermgmt-cfg-target');
     const grpSel = document.getElementById('usermgmt-cfg-groupou');
@@ -1071,8 +1230,8 @@ async function saveUserMgmtConfig() {
         alert("Benutzerverwaltungs-Konfiguration erfolgreich gespeichert!");
         await refreshAllLdapData();
     } else {
-        const err = await res.json();
-        alert(err.detail || "Fehler beim Speichern.", 'error');
+        const err = await res.json().catch(() => ({}));
+        alert(detailText(err.detail) || "Fehler beim Speichern.", 'error');
     }
 }
 
@@ -1086,7 +1245,7 @@ async function showListProblem(tbodyId, cols, res, data) {
     let text = '', hint = '';
     if(res && !res.ok) {
         let detail = '';
-        try { detail = (await res.json()).detail; } catch(e) { detail = ''; }
+        try { detail = detailText((await res.json()).detail); } catch(e) { detail = ''; }
         text = typeof detail === 'string' && detail ? detail : 'Die Liste konnte nicht geladen werden.';
         hint = 'Später erneut versuchen oder die Seite neu laden.';
     } else if(data && data.warning && !(data.users || []).length) {
@@ -1165,13 +1324,19 @@ function openMoveUserModal(dn, sam) {
     if (ousToUse.length === 0) {
         targetSelect.innerHTML = `<option value="">-- Keine Ziel-OUs vom Administrator freigegeben --</option>`;
     } else {
-        targetSelect.innerHTML = ousToUse.map(ou => `<option value="${esc(ou.dn)}">${nt(ou.name)} (${nt(ou.dn)})</option>`).join('');
+        targetSelect.innerHTML = ousToUse.map(ou => adOption(ou.dn, `${ou.name} (${ou.dn})`)).join('');
     }
-    
-    document.getElementById('move-user-modal').classList.remove('hidden');
+
+    openModal('move-user-modal', this);
 }
 
-async function submitMoveUser() {
+// An option with AD data: translate="no" on the option itself (a <span> inside <option> is dropped by the parser)
+function adOption(value, text) {
+    return `<option value="${esc(value)}" translate="no">${esc(text)}</option>`;
+}
+
+function submitMoveUser() { return busyRun('move', 'btn-move-submit', 'Wird verschoben …', _submitMoveUser); }
+async function _submitMoveUser() {
     const userDn = document.getElementById('move-user-dn').value;
     const targetOu = document.getElementById('move-target-ou').value;
 
@@ -1181,22 +1346,24 @@ async function submitMoveUser() {
     }
 
     const res = await fetch('/api/usermgmt/move', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ userDn, targetOu }) });
-    const result = await res.json();
+    const result = await res.json().catch(() => ({}));
     if(res.ok) {
-        document.getElementById('move-user-modal').classList.add('hidden');
+        closeModal('move-user-modal');
         alert(result.message || "Benutzer erfolgreich verschoben!");
         await refreshAllLdapData();
     } else {
-        alert(result.detail || "Fehler beim Verschieben.", 'error');
+        alert(detailText(result.detail) || "Fehler beim Verschieben.", 'error');
     }
 }
 
 let groupsRequest = 0;
 async function openUserGroupsModal(dn, sam) {
+    const opener = this;
     const mine = ++groupsRequest;  // only the most recently clicked person counts (discard slow responses)
     const res = await fetch(`/api/usermgmt/user-groups?userDn=${encodeURIComponent(dn)}`);
     if(mine !== groupsRequest) return;
     document.getElementById('groups-user-dn').value = dn;
+    document.getElementById('groups-user-name').textContent = sam || dn;
     if(res.ok) {
         const data = await res.json();
         const memberOf = data.userMemberOf.map(x => x.toLowerCase());
@@ -1218,7 +1385,7 @@ async function openUserGroupsModal(dn, sam) {
             });
         }
         document.getElementById('user-groups-checkboxes').innerHTML = html;
-        document.getElementById('user-groups-modal').classList.remove('hidden');
+        openModal('user-groups-modal', opener);
     } else {
         alert("Fehler beim Laden der Gruppen.");
     }
@@ -1240,13 +1407,13 @@ async function _submitUpdateUserGroups() {
     });
 
     const res = await fetch('/api/usermgmt/update-groups', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ userDn, addGroupDns, removeGroupDns }) });
-    const result = await res.json();
+    const result = await res.json().catch(() => ({}));
     if(res.ok) {
-        document.getElementById('user-groups-modal').classList.add('hidden');
+        closeModal('user-groups-modal');
         alert(result.message || "Gruppen erfolgreich aktualisiert!");
         await refreshAllLdapData();
     } else {
-        alert(result.detail || "Fehler beim Aktualisieren der Gruppen.", 'error');
+        alert(detailText(result.detail) || "Fehler beim Aktualisieren der Gruppen.", 'error');
     }
 }
 
@@ -1323,7 +1490,7 @@ async function _executeOffboardBatch() {
         return;
     }
     if(!res.ok) {
-        alert(result.detail || "Fehler beim Offboarding.", 'error');
+        alert(detailText(result.detail) || "Fehler beim Offboarding.", 'error');
         updateOffboardSelection();
         return;
     }
@@ -1341,6 +1508,13 @@ async function _executeOffboardBatch() {
 // ---------------------------------------------------------------
 let offRecords = [];
 let restorePlan = null;
+
+// Time of day in the language of the interface (not the browser's), like fmtDateTime
+function fmtTime(iso) {
+    const d = new Date(iso);
+    if(isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString(uiLang === 'en' ? 'en-GB' : 'de-DE', {hour: '2-digit', minute: '2-digit'});
+}
 
 function fmtDateTime(iso, seconds) {
     const d = new Date(iso);
@@ -1391,7 +1565,7 @@ function renderOffboardRecords() {
 async function openRestore(id, targetOu) {
     const body = document.getElementById('restore-body');
     const btn = document.getElementById('restore-exec-btn');
-    document.getElementById('restore-modal').classList.remove('hidden');
+    if(!targetOu) openModal('restore-modal', this);  // with targetOu: another OU chosen in the open dialog
     body.innerHTML = '<div class="text-slate-400"><i class="fa-solid fa-spinner fa-spin mr-1"></i> Prüfe, was wiederhergestellt würde ...</div>';
     btn.disabled = true;
     restorePlan = null;
@@ -1404,16 +1578,18 @@ async function openRestore(id, targetOu) {
         body.innerHTML = '<div class="text-rose-400">Verbindungsfehler.</div>';
         return;
     }
-    if(!res.ok) { body.innerHTML = `<div class="text-rose-400">${esc(data.detail || 'Vorschau fehlgeschlagen.')}</div>`; return; }
+    if(!res.ok) { body.innerHTML = `<div class="text-rose-400">${esc(detailText(data.detail) || 'Vorschau fehlgeschlagen.')}</div>`; return; }
     restorePlan = data;
     renderRestorePlan();
+    if(targetOu) { const sel = document.getElementById('restore-ou'); if(sel && sel.focus) sel.focus(); }  // the select was redrawn
 }
 
 function renderRestorePlan() {
     const p = restorePlan;
     const body = document.getElementById('restore-body');
     const options = [...new Set([p.originalOu, ...(p.ouOptions || []), p.targetOu])].filter(Boolean);
-    const ouSelect = `<select id="restore-ou" data-on-change="onRestoreOuChange()" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono">${options.map(o => `<option value="${esc(o)}" ${o === p.targetOu ? 'selected' : ''}>${nt(o)}${o === p.originalOu ? '  (vorher)' : ''}</option>`).join('')}</select>`;
+    // the OU is data (translate="no" on the option), only "(vorher)" is ours
+    const ouSelect = `<select id="restore-ou" data-on-change="onRestoreOuChange()" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono">${options.map(o => `<option value="${esc(o)}" translate="no" ${o === p.targetOu ? 'selected' : ''}>${esc(o)}${o === p.originalOu ? '  ' + esc(tr('(vorher)')) : ''}</option>`).join('')}</select>`;
     const stat = {add: ['fa-plus', 'text-emerald-400', 'wird wieder zugewiesen'], member: ['fa-check', 'text-slate-400', 'bereits Mitglied'], missing: ['fa-triangle-exclamation', 'text-amber-400', 'gibt es nicht mehr'], outside: ['fa-lock', 'text-amber-400', 'nur Administratoren (außerhalb der Gruppen-OUs)']};
     const groups = (p.groups || []).length
         ? p.groups.map(g => { const s = stat[g.status] || stat.add; return `<li class="flex items-center gap-2"><i class="fa-solid ${s[0]} ${s[1]} w-4 text-center"></i><span class="text-slate-100">${nt(g.name)}</span><span class="text-slate-500 text-xs">${s[2]}</span></li>`; }).join('')
@@ -1496,7 +1672,7 @@ function renderNews() {
 }
 async function openNews() {
     toggleSidebar(false);
-    document.getElementById('news-modal').classList.remove('hidden');
+    openModal('news-modal', this);
     await loadNews();
     renderNews();
     if(newsData) setNewsSeen(newsData.version);
@@ -1504,15 +1680,15 @@ async function openNews() {
     if(dot) dot.classList.add('hidden');
 }
 function closeNews() {
-    document.getElementById('news-modal').classList.add('hidden');
+    closeModal('news-modal');
     newsUnread = new Set();
 }
 
 async function openPrivacy() {
     toggleSidebar(false);
-    document.getElementById('privacy-modal').classList.remove('hidden');
     const isAdmin = currentUserRole === 'Administrator' && !document.getElementById('app-screen').classList.contains('hidden');
     document.getElementById('privacy-admin').classList.toggle('hidden', !isAdmin);
+    openModal('privacy-modal', this);
     try {
         const res = await fetch('/api/privacy-info');
         if(!res.ok) return;
@@ -1524,7 +1700,7 @@ async function openPrivacy() {
 }
 
 function closePrivacy() {
-    document.getElementById('privacy-modal').classList.add('hidden');
+    closeModal('privacy-modal');
 }
 
 // ---------------------------------------------------------------
@@ -1556,7 +1732,7 @@ function renderDiagnoseHints(list) {
         box.innerHTML = '<div class="diag-hint is-ok"><i class="fa-solid fa-circle-check mt-0.5"></i><span>Keine Auffälligkeiten gefunden.</span></div>';
         return;
     }
-    box.innerHTML = list.map(h => '<div class="diag-hint"><i class="fa-solid fa-triangle-exclamation mt-0.5"></i><span translate="no">' + esc(h) + '</span></div>').join('');
+    box.innerHTML = list.map(h => '<div class="diag-hint"><i class="fa-solid fa-triangle-exclamation mt-0.5"></i><span>' + esc(h) + '</span></div>').join('');
 }
 async function previewDiagnose() {
     await guarded('diagnose', async () => {
@@ -1565,7 +1741,7 @@ async function previewDiagnose() {
         try {
             const res = await diagnoseRequest('/api/diagnose/preview');
             const data = await res.json().catch(() => ({}));
-            if(!res.ok) { showToast(data.detail || 'Diagnosepaket konnte nicht erstellt werden.', 'error'); return; }
+            if(!res.ok) { showToast(detailText(data.detail) || 'Diagnosepaket konnte nicht erstellt werden.', 'error'); return; }
             document.getElementById('diag-text').textContent = data.text || '';
             document.getElementById('diag-file').textContent = data.fileName || '';
             renderDiagnoseHints((data.data || {}).auffaelligkeiten);
@@ -1585,7 +1761,7 @@ async function downloadDiagnose() {
             const res = await diagnoseRequest('/api/diagnose/download');
             if(!res.ok) {
                 const data = await res.json().catch(() => ({}));
-                showToast(data.detail || 'Diagnosepaket konnte nicht erstellt werden.', 'error');
+                showToast(detailText(data.detail) || 'Diagnosepaket konnte nicht erstellt werden.', 'error');
                 return;
             }
             const blob = await res.blob();
@@ -1613,7 +1789,7 @@ async function downloadPrivacyReport() {
     try {
         const res = await fetch('/api/privacy/report?sam=' + encodeURIComponent(sam));
         const data = await res.json().catch(() => ({}));
-        if(!res.ok) { showToast(data.detail || 'Auskunft fehlgeschlagen.', 'error'); return; }
+        if(!res.ok) { showToast(detailText(data.detail) || 'Auskunft fehlgeschlagen.', 'error'); return; }
         const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
@@ -1630,7 +1806,7 @@ async function downloadPrivacyReport() {
 }
 
 function closeRestore() {
-    document.getElementById('restore-modal').classList.add('hidden');
+    closeModal('restore-modal');
     restorePlan = null;
 }
 
@@ -1650,7 +1826,7 @@ async function executeRestore() {
     }
     if(!res.ok) {
         btn.disabled = false;
-        alert(data.detail || 'Fehler beim Wiederherstellen.', 'error');
+        alert(detailText(data.detail) || 'Fehler beim Wiederherstellen.', 'error');
         return;
     }
     closeRestore();
@@ -1665,7 +1841,7 @@ async function dismissRecord(id) {
     if(!confirm(`Eintrag für ${r ? (r.name || r.sam) : 'dieses Konto'} verwerfen?\n\nDas Konto selbst wird nicht verändert. Es lässt sich danach nur noch von Hand wiederherstellen.`)) return;
     const res = await fetch(`/api/offboarding/records/${Number(id)}/dismiss`, { method: 'POST' });
     const data = await res.json();
-    if(!res.ok) { alert(data.detail || 'Fehler beim Verwerfen.', 'error'); return; }
+    if(!res.ok) { alert(detailText(data.detail) || 'Fehler beim Verwerfen.', 'error'); return; }
     alert('Eintrag verworfen.');
     await loadOffboardRecords();
 }
@@ -1736,7 +1912,7 @@ function renderOffboardTable(users) {
         if(u.disabled) {
             actionBtn = `<span class="text-slate-500 italic">Bereits deaktiviert</span>`;
         } else if(u.sam.toLowerCase() === currentLoggedInUsername) {
-            actionBtn = `<span class="text-amber-400 italic text-[11px]" title="Eigener Account">Eigener Account</span>`;
+            actionBtn = `<span class="text-amber-400 italic text-[11px]">Eigenes Konto</span>`;
         } else if(u.protected) {
             actionBtn = `<span class="text-amber-400 italic text-[11px]" title="${esc(u.protected)}"><i class="fa-solid fa-lock mr-1"></i> Geschützt: ${esc(u.protected)}</span>`;
         } else {
@@ -1744,7 +1920,7 @@ function renderOffboardTable(users) {
         }
 
         const selBox = offboardable(u)
-            ? `<input type="checkbox" data-dn="${esc(u.dn)}" ${offSelected.has(u.dn) ? 'checked' : ''} data-on-change="toggleOffboardSelect(this.dataset.dn, this.checked)" class="off-sel accent-cyan-500">`
+            ? `<input type="checkbox" data-dn="${esc(u.dn)}" ${offSelected.has(u.dn) ? 'checked' : ''} data-on-change="toggleOffboardSelect(this.dataset.dn, this.checked)" aria-label="${esc(u.name || u.sam)} auswählen" class="off-sel accent-cyan-500">`
             : '';
         html += `
             <tr class="hover:bg-slate-900/40">
@@ -1804,7 +1980,7 @@ function renderPwdResetTable(users) {
                 <td class="p-3.5 text-cyan-400">${nt(u.sam)}</td>
                 <td class="p-3.5">${statusBadges}</td>
                 <td class="p-3.5 text-right">
-                    <button data-dn="${esc(u.dn)}" data-sam="${esc(u.sam)}" data-locked="${u.locked ? 'true' : 'false'}" data-on-click="openPwdResetModal(this.dataset.dn, this.dataset.sam, this.dataset.locked)" class="btn-primary px-3 py-1.5 text-white rounded-lg font-medium transition-all"><i class="fa-solid fa-key mr-1"></i> Kennwort zurücksetzen</button>
+                    <button data-dn="${esc(u.dn)}" data-sam="${esc(u.sam)}" data-locked="${u.locked ? 'true' : 'false'}" data-on-click="openPwdResetModal(this.dataset.dn, this.dataset.sam, this.dataset.locked)" class="btn-primary px-3 py-1.5 text-white rounded-lg font-medium transition-all"><i class="fa-solid fa-key mr-1"></i> Passwort zurücksetzen</button>
                 </td>
             </tr>
         `;
@@ -1820,8 +1996,10 @@ function openPwdResetModal(dn, sam, isLocked) {
     document.getElementById('pwdreset-confirm').value = '';
     document.getElementById('pwdreset-force').checked = true;
     document.getElementById('pwdreset-unlock').checked = isLocked === true || isLocked === 'true';  // data attribute: text
+    clearFieldError('pwdreset-new');
+    clearFieldError('pwdreset-confirm');
     togglePwdResetMode();
-    document.getElementById('pwdreset-modal').classList.remove('hidden');
+    openModal('pwdreset-modal', this);
 }
 
 function togglePwdResetMode() {
@@ -1829,7 +2007,7 @@ function togglePwdResetMode() {
     document.getElementById('pwdreset-manual-box').classList.toggle('hidden', mode !== 'manual');
 }
 
-function submitPwdReset() { return guarded('pwdreset', _submitPwdReset); }
+function submitPwdReset() { return busyRun('pwdreset', 'btn-pwdreset-submit', 'Wird zurückgesetzt …', _submitPwdReset); }
 async function _submitPwdReset() {
     const userDn = document.getElementById('pwdreset-target-dn').value;
     const mode = document.getElementById('pwdreset-mode').value;
@@ -1840,23 +2018,19 @@ async function _submitPwdReset() {
     if(mode === 'manual') {
         newPassword = document.getElementById('pwdreset-new').value;
         const confirmPwd = document.getElementById('pwdreset-confirm').value;
-        if(!newPassword) {
-            alert("Bitte geben Sie ein neues Passwort ein.");
-            return;
-        }
-        if(newPassword !== confirmPwd) {
-            alert("Die Passwörter stimmen nicht überein.");
-            return;
-        }
+        const problems = [];
+        if(!newPassword) problems.push(['pwdreset-new', 'Bitte geben Sie ein neues Passwort ein.']);
+        else if(newPassword !== confirmPwd) problems.push(['pwdreset-confirm', 'Die Passwörter stimmen nicht überein.']);
+        if(!showFieldErrors(['pwdreset-new', 'pwdreset-confirm'], problems)) return;
     }
 
     const data = { userDn, mode, newPassword, forceChange, unlockAccount };
     const res = await fetch('/api/pwdreset/execute', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data) });
-    const result = await res.json();
-    
+    const result = await res.json().catch(() => ({}));
+
     if(res.ok) {
-        document.getElementById('pwdreset-modal').classList.add('hidden');
-        
+        closeModal('pwdreset-modal');
+
         lastCreatedUser = {
             sam: result.sam || userDn.split(',')[0].replace('CN=', ''),
             upn: result.upn || '-',
@@ -1871,11 +2045,11 @@ async function _submitPwdReset() {
         document.getElementById('res-mail').textContent = lastCreatedUser.mail || '-';
         document.getElementById('res-pwd').textContent = lastCreatedUser.pwd;
         if (result.warnings && result.warnings.length) setTimeout(() => alert("Hinweis:\n" + result.warnings.join("\n")), 300);
-        document.getElementById('result-modal').classList.remove('hidden');
+        openModal('result-modal');
 
         await refreshAllLdapData();
     } else {
-        alert(result.detail || "Fehler beim Zurücksetzen des Passworts.", 'error');
+        alert(detailText(result.detail) || "Fehler beim Zurücksetzen des Passworts.", 'error');
     }
 }
 
@@ -1889,18 +2063,22 @@ async function _executeOffboard(userDn, samName) {
         alert(result.message || "Offboarding erfolgreich durchgeführt!");
         await refreshAllLdapData();
     } else {
-        alert(result.detail || "Fehler beim Offboarding.", 'error');
+        alert(detailText(result.detail) || "Fehler beim Offboarding.", 'error');
     }
 }
 
-async function testSmtpConfig() {
+// The test mail uses the values in the form (not the saved ones); an empty password field means the stored password
+function testSmtpConfig() { return busyRun('smtp-test', 'btn-test-smtp', 'Wird gesendet …', _testSmtpConfig); }
+async function _testSmtpConfig() {
     if(currentUserRole !== "Administrator") return alert("Keine Berechtigung.");
-    const res = await fetch('/api/smtp-test', { method: 'POST' });
-    const result = await res.json();
+    const data = smtpFormData();
+    if(!checkSmtpForm(data, true)) return;
+    const res = await fetch('/api/smtp-test', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data) });
+    const result = await res.json().catch(() => ({}));
     if(res.ok) {
         alert(result.message || "Test-Mail erfolgreich gesendet!");
     } else {
-        alert(result.detail || "Fehler beim Senden der Test-Mail.", 'error');
+        alert(detailText(result.detail) || "Fehler beim Senden der Test-Mail.", 'error');
     }
 }
 
@@ -2072,7 +2250,15 @@ function filterManual(query) {
     if (none) none.classList.toggle('hidden', !q || hits > 0);
 }
 
+// Error messages belong to the page they came from: switching pages clears them
+function clearErrorToasts() {
+    const stack = document.getElementById('toast-stack');
+    if(!stack || !stack.querySelectorAll) return;
+    stack.querySelectorAll('.toast-error').forEach(t => t.remove());
+}
+
 async function switchTab(targetTab) {
+    clearErrorToasts();
     ['start', 'hire', 'usermgmt', 'offboard', 'delete', 'pwdreset', 'templates', 'smtp', 'infra', 'reports', 'cert', 'diagnose', 'faq'].forEach(tab => {
         const el = document.getElementById('tab-' + tab);
         if(el) el.classList.toggle('hidden', tab !== targetTab);
@@ -2225,7 +2411,7 @@ function renderDashboard(data, admin) {
         p => p.never ? `davon ${p.never} nie angemeldet` : 'Aktive Konten in den Offboarding-OUs, ältestes zuerst',
         'Aktive Konten in den Offboarding-OUs, ältestes zuerst');
     const locked = dashSection('locked', d.locked, 'Noch nicht eingerichtet: Quell-OUs unter „Passwort zurücksetzen“ festlegen',
-        () => 'Zu viele falsche Kennwörter', 'Alles in Ordnung');
+        () => 'Zu viele falsche Passwörter', 'Alles in Ordnung');
     const deletable = admin ? dashSection('delete', d.deletion, 'Die Löschfunktion ist nicht aktiviert.', () => 'Deaktivierte Konten', 'Deaktivierte Konten') : 0;
     setNavBadge('offboard', inactive);
     setNavBadge('pwdreset', locked);
@@ -2328,19 +2514,18 @@ async function searchPeople(q) {
 async function openPalette() {
     const box = document.getElementById('palette');
     if(!box) return;
+    const opener = this && this.nodeType === 1 ? this : document.activeElement;
     toggleSidebar(false);
-    box.classList.remove('hidden');
     const input = document.getElementById('palette-input');
     input.value = '';
-    input.focus();
+    openModal('palette', opener);  // focuses the search field
     paletteSeq++;
     palettePeople = []; paletteQuery = ''; paletteSearching = false;
     renderPalette();
 }
 
 function closePalette() {
-    const box = document.getElementById('palette');
-    if(box) box.classList.add('hidden');
+    closeModal('palette');
     if(paletteTimer) clearTimeout(paletteTimer);
     paletteTimer = null;
     paletteSeq++;
@@ -2537,7 +2722,7 @@ async function loadReports(append) {
             append ? Promise.resolve(null) : fetch('/api/reports/summary')
         ]);
         const data = await res.json().catch(() => ({}));
-        if(!res.ok) { showToast(data.detail || 'Berichte konnten nicht geladen werden.', 'error'); return; }
+        if(!res.ok) { showToast(detailText(data.detail) || 'Berichte konnten nicht geladen werden.', 'error'); return; }
         if(kind !== reportKind) return;
         if(sum && sum.ok) reportSummary = await sum.json();
         reportRows = append ? reportRows.concat(data.entries || []) : (data.entries || []);
@@ -2588,7 +2773,7 @@ async function loadCertificate() {
     try {
         const res = await fetch('/api/tls/info');
         const data = await res.json().catch(() => ({}));
-        if(!res.ok) { showToast(data.detail || 'Zertifikat konnte nicht gelesen werden.', 'error'); return; }
+        if(!res.ok) { showToast(detailText(data.detail) || 'Zertifikat konnte nicht gelesen werden.', 'error'); return; }
         renderCertificate(data.certificate);
     } catch(e) { showToast('Zertifikat konnte nicht gelesen werden.', 'error'); }
 }
@@ -2633,7 +2818,7 @@ async function uploadCertificate() {
         }
         const res = await fetch('/api/tls/upload', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
         const data = await res.json().catch(() => ({}));
-        if(!res.ok) { showCertResult('error', `<p><i class="fa-solid fa-circle-exclamation mr-1"></i>${esc(tr(data.detail || 'Übernahme fehlgeschlagen.'))}</p>`); return; }
+        if(!res.ok) { showCertResult('error', `<p><i class="fa-solid fa-circle-exclamation mr-1"></i>${esc(tr(detailText(data.detail) || 'Übernahme fehlgeschlagen.'))}</p>`); return; }
         renderCertificate(data.certificate);
         ['cert-pfx', 'cert-file', 'cert-key', 'cert-chain', 'cert-password'].forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
         const warns = (data.warnings || []).map(w => `<p><i class="fa-solid fa-triangle-exclamation mr-1"></i>${esc(tr(w))}</p>`).join('');
@@ -2653,7 +2838,7 @@ async function createSelfSigned() {
     try {
         const res = await fetch('/api/tls/self-signed', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({names})});
         const data = await res.json().catch(() => ({}));
-        if(!res.ok) { showToast(data.detail || 'Erzeugen fehlgeschlagen.', 'error'); return; }
+        if(!res.ok) { showToast(detailText(data.detail) || 'Erzeugen fehlgeschlagen.', 'error'); return; }
         renderCertificate(data.certificate);
         showToast(data.live ? 'Selbstsigniertes Zertifikat erzeugt und aktiv.' : 'Selbstsigniertes Zertifikat erzeugt. Aktiv nach Neustart.', 'success');
     } catch(e) { showToast('Erzeugen fehlgeschlagen.', 'error'); }
@@ -2666,12 +2851,11 @@ function openReportsDelete() {
         : (age ? `Alle Protokoll-Einträge löschen, die älter als ${age} Tage sind?` : 'Wirklich alle Protokoll-Einträge löschen?');
     document.getElementById('rep-del-text').textContent = text;
     document.getElementById('rep-del-pass').value = '';
-    document.getElementById('reports-delete-modal').classList.remove('hidden');
-    setTimeout(() => document.getElementById('rep-del-pass').focus(), 50);
+    openModal('reports-delete-modal', this);
 }
 
 function closeReportsDelete() {
-    document.getElementById('reports-delete-modal').classList.add('hidden');
+    closeModal('reports-delete-modal');
     document.getElementById('rep-del-pass').value = '';
 }
 
@@ -2686,7 +2870,7 @@ async function executeReportsDelete() {
             body: JSON.stringify({kind: reportKind, olderThanDays: Number(document.getElementById('rep-del-age').value) || 0, password: password})
         });
         const data = await res.json().catch(() => ({}));
-        if(!res.ok) { showToast(data.detail || 'Löschen fehlgeschlagen.', 'error'); return; }
+        if(!res.ok) { showToast(detailText(data.detail) || 'Löschen fehlgeschlagen.', 'error'); return; }
         closeReportsDelete();
         showToast(data.removed === 1 ? '1 Eintrag gelöscht.' : `${data.removed} Einträge gelöscht.`, 'success');
         await loadReports();
@@ -2739,8 +2923,8 @@ async function loadDeletionConfig() {
     });
 }
 
-async function saveDeletionConfig() {
-    if(currentUserRole !== "Administrator") return alert("Keine Berechtigung.");
+function saveDeletionConfig() { return busyRun('deletion-config', 'btn-save-deletion', 'Wird gespeichert …', _saveDeletionConfig); }
+function deletionFormData() {
     const data = {
         enabled: document.getElementById('del-enabled').checked,
         disabledOu: document.getElementById('del-cfg-ou').value
@@ -2754,22 +2938,33 @@ async function saveDeletionConfig() {
             takeOwnership: document.getElementById(loc.key + '-take').checked
         };
     });
+    return data;
+}
+
+async function _saveDeletionConfig() {
+    if(currentUserRole !== "Administrator") return alert("Keine Berechtigung.");
+    const data = deletionFormData();
     const res = await fetch('/api/deletion-config', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data) });
     if(res.ok) {
         alert("Konfiguration gespeichert!");
         await refreshAllLdapData();
     } else {
-        const err = await res.json();
-        alert(err.detail || "Fehler beim Speichern der Konfiguration.", 'error');
+        const err = await res.json().catch(() => ({}));
+        alert(detailText(err.detail) || "Fehler beim Speichern der Konfiguration.", 'error');
     }
 }
 
-async function testDeletionPaths() {
+// Tests the base paths in the form (not the saved ones), so a path can be checked before saving
+function testDeletionPaths() { return busyRun('deletion-test', 'btn-test-deletion', 'Wird geprüft …', _testDeletionPaths); }
+async function _testDeletionPaths() {
     const box = document.getElementById('del-test-result');
     box.innerHTML = '<div class="text-slate-400">Teste Verbindung...</div>';
-    const res = await fetch('/api/deletion/test', { method: 'POST' });
-    const data = await res.json();
-    if(!res.ok) { box.innerHTML = `<div class="text-rose-400">${esc(data.detail || 'Fehler beim Test.')}</div>`; return; }
+    let res, data;
+    try {
+        res = await fetch('/api/deletion/test', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(deletionFormData()) });
+        data = await res.json().catch(() => ({}));
+    } catch(e) { box.innerHTML = '<div class="text-rose-400">Verbindungsfehler.</div>'; return; }
+    if(!res.ok) { box.innerHTML = `<div class="text-rose-400">${esc(detailText(data.detail) || 'Fehler beim Test.')}</div>`; return; }
     box.innerHTML = data.results.map(r => `<div class="p-2.5 rounded-xl border ${r.ok ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-rose-500/30 bg-rose-500/5'}">
         <span class="${r.ok ? 'text-emerald-400' : 'text-rose-400'}">${r.ok ? '✔' : '✖'}</span> <strong class="text-slate-200">${esc(r.label)}</strong> <span class="text-slate-300">${nt(r.root)}</span>
         <div class="text-[11px] text-slate-400 mt-0.5">${esc(r.message)}${r.ok ? ' (' + r.entries + ' Einträge)' : ''}</div></div>`).join('');
@@ -2841,7 +3036,7 @@ function renderDeletionTable(users, warning) {
     updateDeletionSelection();
     tbody.innerHTML = users.map(u => {
         let status = '<span class="text-emerald-400">Deaktiviert</span>';
-        let box = `<input type="checkbox" data-dn="${esc(u.dn)}" ${delSelected.has(u.dn) ? 'checked' : ''} data-on-change="toggleDeletionSelect(this.dataset.dn, this.checked)" class="del-sel accent-cyan-500">`;
+        let box = `<input type="checkbox" data-dn="${esc(u.dn)}" ${delSelected.has(u.dn) ? 'checked' : ''} data-on-change="toggleDeletionSelect(this.dataset.dn, this.checked)" aria-label="${esc(u.name || u.sam)} auswählen" class="del-sel accent-cyan-500">`;
         let action = `<button data-dn="${esc(u.dn)}" data-on-click="simulateDeletion(this.dataset.dn)" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-lg font-medium transition-all shadow"><i class="fa-solid fa-flask mr-1"></i> Simulation</button>`;
         if(u.self) { status = '<span class="text-slate-500">Eigenes Konto</span>'; action = ''; box = ''; }
         else if(u.protected) { status = `<span class="text-amber-400" title="${esc(u.protected)}"><i class="fa-solid fa-lock mr-1"></i>Geschützt: ${esc(u.protected)}</span>`; action = ''; box = ''; }
@@ -2877,14 +3072,14 @@ async function simulateDeletion(userDn) {
     box.innerHTML = '<div class="text-xs text-slate-400">Simulation läuft (kann bei großen Profilen etwas dauern)...</div>';
     const res = await fetch('/api/deletion/simulate', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ userDn }) });
     const data = await res.json();
-    if(!res.ok) { box.innerHTML = `<div class="p-4 rounded-xl border border-rose-500/30 bg-rose-500/5 text-xs text-rose-300">${esc(data.detail || 'Fehler bei der Simulation.')}</div>`; return; }
+    if(!res.ok) { box.innerHTML = `<div class="p-4 rounded-xl border border-rose-500/30 bg-rose-500/5 text-xs text-rose-300">${esc(detailText(data.detail) || 'Fehler bei der Simulation.')}</div>`; return; }
     const a = data.account, sum = data.summary;
     const rows = delSimRows(data.targets);
     const warn = (data.warnings || []).map(w => `<li>${esc(w)}</li>`).join('');
     delPlan = data.planId ? { dn: a.dn, planId: data.planId, sam: a.sam } : null;
     let deleteBox = '';
     if(data.planId) {
-        const until = data.planExpiresAt ? new Date(data.planExpiresAt).toLocaleTimeString() : '';
+        const until = data.planExpiresAt ? fmtTime(data.planExpiresAt) : '';
         const skipped = data.targets.filter(t => t.status === 'skipped').length;
         deleteBox = `<div class="p-4 rounded-xl border border-rose-500/40 bg-rose-500/5 text-xs space-y-3">
             <div class="text-rose-300 font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Endgültig löschen</div>
@@ -2960,7 +3155,7 @@ async function simulateBatch() {
         res = await fetch('/api/deletion/simulate-batch', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ userDns: [...delSelected] }) });
         data = await res.json();
     } catch(e) { box.innerHTML = delErr('Verbindung unterbrochen: ' + e.message); return; }
-    if(!res.ok) { box.innerHTML = delErr(data.detail || 'Fehler bei der Simulation.'); return; }
+    if(!res.ok) { box.innerHTML = delErr(detailText(data.detail) || 'Fehler bei der Simulation.'); return; }
     const ready = data.items.filter(i => i.state === 'ready');
     delBatchPlan = data.planId ? { planId: data.planId, count: ready.length, sams: ready.map(i => i.sam) } : null;
     const cards = data.items.map(i => {
@@ -2976,13 +3171,13 @@ async function simulateBatch() {
     }).join('');
     let confirmBox = '';
     if(delBatchPlan) {
-        const until = data.planExpiresAt ? new Date(data.planExpiresAt).toLocaleTimeString() : '';
+        const until = data.planExpiresAt ? fmtTime(data.planExpiresAt) : '';
         confirmBox = `<div class="p-4 rounded-xl border border-rose-500/40 bg-rose-500/5 text-xs space-y-3">
             <div class="text-rose-300 font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> ${ready.length} Konto/Konten endgültig löschen</div>
             <p class="text-slate-300">Gelöscht werden die als „Bereit“ markierten Konten samt ihrer Ordner – <strong>unwiderruflich</strong>. Blockierte Konten bleiben unberührt. Jedes Konto wird vor dem Löschen erneut geprüft und einzeln abgearbeitet; bei einem Fehler bleibt dieses Konto bestehen, die übrigen laufen weiter.</p>
             <div class="flex flex-wrap gap-2 items-center">
-                <input type="text" id="del-batch-count" data-on-input="onDelBatchInput()" autocomplete="off" inputmode="numeric" placeholder="Anzahl eintippen: ${ready.length}" class="w-52 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono focus:border-rose-500 focus:outline-none">
-                <input type="password" id="del-batch-pw" data-on-input="onDelBatchInput()" autocomplete="current-password" placeholder="Ihr Passwort" class="w-44 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono focus:border-rose-500 focus:outline-none">
+                <input type="text" id="del-batch-count" data-on-input="onDelBatchInput()" autocomplete="off" inputmode="numeric" aria-label="Anzahl der Konten zur Bestätigung" placeholder="Anzahl eintippen: ${ready.length}" class="w-52 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono focus:border-rose-500 focus:outline-none">
+                <input type="password" id="del-batch-pw" data-on-input="onDelBatchInput()" autocomplete="current-password" aria-label="Ihr Passwort" placeholder="Ihr Passwort" class="w-44 bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-xs font-mono focus:border-rose-500 focus:outline-none">
                 <button id="del-batch-btn" data-on-click="executeBatch()" disabled class="px-4 py-2.5 bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl font-semibold shadow"><i class="fa-solid fa-trash-can mr-1"></i> Endgültig löschen</button>
             </div>
             <div class="text-[11px] text-slate-500">Der Plan ist nur kurz gültig${until ? ' (bis ' + esc(until) + ')' : ''}.</div>
@@ -3029,11 +3224,11 @@ async function _executeBatch() {
         const pw = document.getElementById('del-batch-pw');
         pw.value = ''; pw.focus();
         onDelBatchInput();
-        alert(data.detail || 'Das Passwort ist falsch.', 'error');
+        alert(detailText(data.detail) || 'Das Passwort ist falsch.', 'error');
         return;
     }
     delBatchPlan = null;
-    if(!res.ok) { box.innerHTML = delErr(data.detail || 'Löschen konnte nicht gestartet werden.'); return; }
+    if(!res.ok) { box.innerHTML = delErr(detailText(data.detail) || 'Löschen konnte nicht gestartet werden.'); return; }
     delSelected.clear();
     updateDeletionSelection();
     delView++;
@@ -3159,7 +3354,7 @@ async function executeDeletion() {
         const pw = document.getElementById('del-confirm-pw');
         if(pw) { pw.value = ''; pw.focus(); }
         onDelConfirmInput();
-        alert(data.detail || 'Das Passwort ist falsch.', 'error');
+        alert(detailText(data.detail) || 'Das Passwort ist falsch.', 'error');
         return;
     }
     delPlan = null;
@@ -3447,6 +3642,7 @@ function adTreeEnsure(id) {
     const search = adEl('input', 'flex-1 min-w-0 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-slate-100');
     search.type = 'text';
     search.placeholder = 'Suchen …';
+    search.setAttribute('aria-label', 'In der Liste suchen');
     search.addEventListener('input', () => { t.query = search.value; adTreeRender(t); });
     const btnOpen = adEl('button', 'px-1.5 py-1 text-slate-400 hover:text-cyan-400', '\u229E');
     btnOpen.type = 'button';
@@ -3522,7 +3718,7 @@ function adTreeGetSelected(id) {
 function populateDropdowns() {
     const ouSelect = document.getElementById('tpl-ou-select');
     if(ouSelect) {
-        ouSelect.innerHTML = `<option value="">-- Oder OU aus AD-Liste wählen --</option>` + adData.ous.map(ou => `<option value="${esc(ou.dn)}">${nt(ou.name)} (${nt(ou.dn)})</option>`).join('');
+        ouSelect.innerHTML = `<option value="">-- Oder OU aus AD-Liste wählen --</option>` + adData.ous.map(ou => adOption(ou.dn, `${ou.name} (${ou.dn})`)).join('');
     }
     const offSrc = document.getElementById('off-cfg-source');
     if(offSrc) {
@@ -3530,12 +3726,12 @@ function populateDropdowns() {
     }
     const offTgt = document.getElementById('off-cfg-target');
     if(offTgt) {
-        offTgt.innerHTML = `<option value="">-- Ziel-OU für Deaktivierte wählen --</option>` + adData.ous.map(ou => `<option value="${esc(ou.dn)}">${nt(ou.name)} (${nt(ou.dn)})</option>`).join('');
+        offTgt.innerHTML = `<option value="">-- Ziel-OU für Deaktivierte wählen --</option>` + adData.ous.map(ou => adOption(ou.dn, `${ou.name} (${ou.dn})`)).join('');
     }
     const delOu = document.getElementById('del-cfg-ou');
     if(delOu) {
         const keep = delOu.value;
-        delOu.innerHTML = `<option value="">-- OU der deaktivierten Konten wählen --</option>` + adData.ous.map(ou => `<option value="${esc(ou.dn)}">${nt(ou.name)} (${nt(ou.dn)})</option>`).join('');
+        delOu.innerHTML = `<option value="">-- OU der deaktivierten Konten wählen --</option>` + adData.ous.map(ou => adOption(ou.dn, `${ou.name} (${ou.dn})`)).join('');
         delOu.value = keep;
     }
     const pwdSrc = document.getElementById('pwdreset-cfg-source');
@@ -3556,7 +3752,7 @@ function populateDropdowns() {
     }
     const managerSelect = document.getElementById('tpl-manager-select');
     if(managerSelect) {
-        managerSelect.innerHTML = `<option value="">-- Oder Manager aus AD-Benutzern wählen --</option>` + (adData.users || []).map(u => `<option value="${esc(u.dn)}">${nt(u.name)} (${nt(u.dn)})</option>`).join('');
+        managerSelect.innerHTML = `<option value="">-- Oder Manager aus AD-Benutzern wählen --</option>` + (adData.users || []).map(u => adOption(u.dn, `${u.name} (${u.dn})`)).join('');
     }
     const countrySelect = document.getElementById('tpl-country-select');
     if(countrySelect) {
@@ -3577,13 +3773,14 @@ async function loadTemplates() {
         templates = await res.json();
         templates.sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, {sensitivity: 'base'}));
         
-        document.getElementById('hire-template').innerHTML = templates.map(tpl => `<option value="${esc(tpl.id)}">${nt(tpl.name)}</option>`).join('');
+        document.getElementById('hire-template').innerHTML = templates.map(tpl => adOption(tpl.id, tpl.name)).join('');
         // no template: say so and do not offer a button that can only fail
         const none = templates.length === 0;
         const noneHint = document.getElementById('hire-no-templates');
         if(noneHint) noneHint.classList.toggle('hidden', !none);
         const submitBtn = document.getElementById('btn-submit-onboard');
-        if(submitBtn) submitBtn.disabled = none;
+        if(submitBtn && submitBtn._idle) submitBtn._idle.disabled = none;  // busy: applies when it is done
+        else if(submitBtn) submitBtn.disabled = none;
         applyMailMode();
         
         let tplHtml = "";
@@ -3659,6 +3856,7 @@ function resetOnboardingForm() {
     document.getElementById('hire-fn').value = '';
     document.getElementById('hire-ln').value = '';
     document.getElementById('hire-mail').value = '';
+    ['hire-fn', 'hire-ln', 'hire-mail'].forEach(clearFieldError);
     if(document.getElementById('hire-template').options.length > 0) {
         document.getElementById('hire-template').selectedIndex = 0;
     }
@@ -3690,7 +3888,7 @@ function toggleHomeMode() {
 
 function openTemplateModal(id) {
     if(currentUserRole !== "Administrator") return alert("Keine Berechtigung.");
-    document.getElementById('template-modal').classList.remove('hidden');
+    const opener = this;
     loadMailDetect();
     const fields = ['initials', 'displayname', 'office', 'telephone', 'mail', 'website', 'street', 'pobox', 'postalcode', 'city', 'state', 'country', 'homephone', 'mobile', 'fax', 'ipphone', 'notes', 'title', 'dept', 'company', 'manager', 'profile', 'script', 'homedir'];
 
@@ -3766,9 +3964,10 @@ function openTemplateModal(id) {
         
         adTreeSetSelected('tpl-groups', []);
     }
+    openModal('template-modal', opener);  // after filling in: the first field (name) gets the focus
 }
 
-function closeTemplateModal() { document.getElementById('template-modal').classList.add('hidden'); }
+function closeTemplateModal() { closeModal('template-modal'); }
 
 // A double click must not save the same new template twice
 function saveTemplateFromModal() { return guarded('template-save', _saveTemplateFromModal); }
@@ -3870,17 +4069,74 @@ function detailText(detail) {
     return detail ? String(detail) : '';
 }
 
-function submitOnboard() { return guarded('onboard', _submitOnboard); }
+// ---------------------------------------------------------------
+// Buttons that start something: no second start while it runs (guarded) and a visible busy state on the button
+// ---------------------------------------------------------------
+// The original content is kept as nodes (not as HTML): its texts keep their German original, so switching the
+// language afterwards still translates the button
+function setButtonBusy(btn, on, text) {
+    if(!btn) return;
+    if(on) {
+        if(!btn._idle) btn._idle = {nodes: btn.childNodes ? [...btn.childNodes] : null, html: btn.innerHTML, disabled: !!btn.disabled};
+        btn.disabled = true;
+        if(btn.setAttribute) btn.setAttribute('aria-busy', 'true');
+        btn.innerHTML = '<i class="fa-solid fa-circle-notch fa-spin mr-1" aria-hidden="true"></i> <span>' + esc(text) + '</span>';
+    } else if(btn._idle) {
+        const idle = btn._idle;
+        btn._idle = null;
+        if(idle.nodes && btn.replaceChildren) btn.replaceChildren(...idle.nodes); else btn.innerHTML = idle.html;
+        btn.disabled = idle.disabled;
+        if(btn.setAttribute) btn.setAttribute('aria-busy', 'false');
+    }
+}
+function busyRun(key, btnId, text, fn) {
+    return guarded(key, async () => {
+        const btn = document.getElementById(btnId);
+        setButtonBusy(btn, true, text);
+        try { return await fn(); } finally { setButtonBusy(btn, false); }
+    });
+}
+
+// Missing input is marked at the field (aria-invalid and a hint below it), the first one gets the focus.
+// The hint element is <id>-error next to the field.
+function setFieldError(id, message) {
+    const field = document.getElementById(id);
+    const hint = document.getElementById(id + '-error');
+    if(field && field.setAttribute) {
+        field.setAttribute('aria-invalid', 'true');
+        if(hint) field.setAttribute('aria-describedby', id + '-error');
+    }
+    if(hint) { hint.textContent = message; hint.classList.remove('hidden'); }
+}
+function clearFieldError(id) {
+    const field = typeof id === 'string' ? document.getElementById(id) : id;
+    if(!field) return;
+    const key = field.id || id;
+    if(field.removeAttribute) { field.removeAttribute('aria-invalid'); field.removeAttribute('aria-describedby'); }
+    const hint = document.getElementById(key + '-error');
+    if(hint) { hint.textContent = ''; hint.classList.add('hidden'); }
+}
+// problems = [[id, message], ...]; returns true if there is none
+function showFieldErrors(ids, problems) {
+    ids.forEach(clearFieldError);
+    problems.forEach(([id, message]) => setFieldError(id, message));
+    const first = problems.length ? document.getElementById(problems[0][0]) : null;
+    if(first && first.focus) first.focus();
+    return problems.length === 0;
+}
+
+function submitOnboard() { return busyRun('onboard', 'btn-submit-onboard', 'Wird angelegt …', _submitOnboard); }
 async function _submitOnboard() {
     const fn = document.getElementById('hire-fn').value.trim();
     const ln = document.getElementById('hire-ln').value.trim();
     const mail = document.getElementById('hire-mail').value.trim();
-    
+
     const mailMode = currentMailMode();
-    if(!fn || !ln || (mailMode === 'required' && !mail)) {
-        alert(mailMode === 'required' ? "Bitte füllen Sie alle Pflichtfelder (Vorname, Nachname, E-Mail) aus." : "Bitte Vorname und Nachname ausfüllen.");
-        return;
-    }
+    const problems = [];
+    if(!fn) problems.push(['hire-fn', 'Bitte den Vornamen eingeben.']);
+    if(!ln) problems.push(['hire-ln', 'Bitte den Nachnamen eingeben.']);
+    if(mailMode === 'required' && !mail) problems.push(['hire-mail', 'Bitte die E-Mail-Adresse eingeben.']);
+    if(!showFieldErrors(['hire-fn', 'hire-ln', 'hire-mail'], problems)) return;
 
     const data = {
         firstName: fn,
@@ -3905,7 +4161,7 @@ async function _submitOnboard() {
         document.getElementById('res-mail').textContent = result.mail || '-';
         document.getElementById('res-pwd').textContent = result.generatedPassword;
         if (result.warnings && result.warnings.length) setTimeout(() => alert("Hinweis:\n" + result.warnings.join("\n")), 300);
-        document.getElementById('result-modal').classList.remove('hidden');
+        openModal('result-modal');
 
         await refreshAllLdapData();
     } else {
@@ -3917,7 +4173,7 @@ async function _submitOnboard() {
 // half-filled onboarding form (code audit 2026-11b)
 let resultFrom = '';
 function closeResultModal() {
-    hideElement('result-modal');
+    closeModal('result-modal');
     if(resultFrom === 'onboard') resetOnboardingForm();
     resultFrom = '';
 }
@@ -3966,7 +4222,7 @@ function generatePDF() {
                 <div class="row"><div class="label">${T('Benutzername:')}</div><div class="value">${esc(lastCreatedUser.sam)}</div></div>
                 <div class="row"><div class="label">${T('Benutzerprinzipal (UPN):')}</div><div class="value">${esc(lastCreatedUser.upn)}</div></div>
                 <div class="row"><div class="label">${T('E-Mail-Adresse:')}</div><div class="value">${esc(lastCreatedUser.mail || '-')}</div></div>
-                <div class="row"><div class="label">${T('Kennwort / Passwort:')}</div><div class="value pwd">${esc(lastCreatedUser.pwd)}</div></div>
+                <div class="row"><div class="label">${T('Passwort:')}</div><div class="value pwd">${esc(lastCreatedUser.pwd)}</div></div>
             </div>
             <p><strong>${T('Wichtiger Hinweis:')}</strong> ${T('Bitte ändern Sie Ihr Passwort bei der nächsten Anmeldung an einem Unternehmenscomputer oder Dienst.')}</p>
             <div class="footer">
