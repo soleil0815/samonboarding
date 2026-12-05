@@ -440,10 +440,8 @@ class TrivyTests(unittest.TestCase):
         # the repository's own file: checked on the day of its newest automatic entry (they start on real days;
         # whether they have expired is the job of the scan, not of this test)
         own = (ROOT / ".trivyignore").read_text(encoding="utf-8")
-        days = [
-            dt.date.fromisoformat(d)
-            for d in re.findall(r"# (?:automatic |resolved: .* since:)(\d{4}-\d{2}-\d{2})", own)
-        ]
+        dates = r"# automatic (\d{4}-\d{2}-\d{2})|# resolved: \S+ pkg:\S+ since:(\d{4}-\d{2}-\d{2})"
+        days = [dt.date.fromisoformat(a or b) for a, b in re.findall(dates, own)]  # also the history
         self.assertEqual(pins.trivyignore_problems(own, max([today, *days])), [])
         problems = pins.trivyignore_problems(
             "# Grund\nCVE-2026-1\n\nCVE-2026-2 exp:2027-01-31\n# Grund\nCVE-3 exp:2028-06-01\n", today
@@ -718,24 +716,23 @@ class ExceptionHistoryTests(unittest.TestCase):
         )
         self.assertEqual(set(groups["kept"]), {("CVE-Z", "libzstd1")})  # still within its one window
 
-    def test_older_entry_without_package_moves_to_the_history(self):
-        """Review 2026-12-05: the first security update after 2.12.0 deleted the exceptions of the older format
-        (without pkg:) instead of keeping them - the next check called that "removed by hand" and stopped the release,
-        and a finding that came back would have got a fresh time limit."""
-        old = HEAD.rstrip("\n") + (
-            "\n\n# --- Automatic temporary exceptions (written by the security update and the release - do not edit) ---\n\n"
-            "# automatic 2026-12-05: HIGH libssl3t64 3.5.9-1~deb13u1 (fix 3.5.10-1~deb13u1) - fixed version not "
-            "installable in the build yet\nCVE-2026-107494 exp:2026-12-19\n"
+    def test_older_entry_without_pkg_moves_to_the_history(self):
+        """2.11.2 wrote entries without pkg; once fixed they must become history, not vanish (the release check would
+        call that "removed by hand" - it stopped the 2.12.0 release)."""
+        old = (
+            HEAD + "\n# --- Automatic temporary exceptions (written by the security update and the release - do not "
+            "edit) ---\n\n# automatic 2026-11-25: HIGH libssl3t64 3.5.9-1 (fix 3.5.10-1) - fixed version not "
+            "installable in the build yet\nCVE-O exp:2026-12-09\n"
         )
-        today = dt.date(2026, 12, 5)
-        fixed = pins.apply_auto_exceptions(old, {}, today)
-        self.assertIn("# resolved: CVE-2026-107494 pkg:* since:2026-12-05 exp:2026-12-19 HIGH", fixed)
-        self.assertEqual(pins.trivyignore_problems(fixed, today, base=old), [])
-        # the finding comes back (for one package): the old dates apply, no new window
-        vuln = {"id": "CVE-2026-107494", "pkg": "libssl3t64", "severity": "HIGH", "packages": ["libssl3t64 x"]}
-        back = pins.apply_auto_exceptions(fixed, {("CVE-2026-107494", "libssl3t64"): vuln}, dt.date(2026, 12, 10))
-        entry = [e for e in pins.trivyignore_entries(back) if e["auto"]][0]
-        self.assertEqual((entry["since"], entry["exp"]), (today, dt.date(2026, 12, 19)))
+        fixed = pins.apply_auto_exceptions(old, {}, self.today + dt.timedelta(days=1))
+        self.assertIn("# resolved: CVE-O pkg:* since:2026-11-25 exp:2026-12-09 HIGH", fixed)
+        self.assertEqual(pins.trivyignore_problems(fixed, self.today + dt.timedelta(days=1), base=old), [])
+        # it comes back: same window, not a fresh one
+        ssl = dict(ZSTD, VulnerabilityID="CVE-O", PkgName="libssl3t64")
+        groups = pins.classify_vulns(
+            pins.trivy_vulns(report(ssl)), [], self.today + dt.timedelta(days=20), pins.history_records(fixed)
+        )
+        self.assertEqual(set(groups["expired"]), {("CVE-O", "libssl3t64")})
 
     def test_history_is_forgotten_90_days_after_expiry(self):
         first = pins.apply_auto_exceptions(HEAD, self.needed(ZSTD), self.today)
