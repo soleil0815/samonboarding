@@ -13,7 +13,7 @@ from ..config import (
     default_onboarding_config,
 )
 from ..naming import DEFAULT_NAMING_MACRO, has_placeholder, normalize_home_drive
-from ..permissions import require_admin
+from ..permissions import is_admin, require_admin
 from ..sessions import get_current_user
 from ..storage import file_lock, load_json, save_json
 
@@ -122,6 +122,14 @@ def sanitize_template(raw):
         )
     if tmpl["pwdMode"] not in ("random", "static"):
         tmpl["pwdMode"] = "random"
+    # Code audit 2026-12: a static password only for "static" (no unused known password in templates.json), and
+    # "static" only with a password - otherwise the error would only show up later, at the first onboarding
+    if tmpl["pwdMode"] == "random":
+        tmpl["staticPwd"] = ""
+    elif not tmpl["staticPwd"]:
+        raise HTTPException(
+            status_code=400, detail="Bitte ein Standardpasswort angeben (Passwort-Modus „Festes Standardpasswort“)."
+        )
     mail_mode = str(raw.get("mailMode") or "").strip()
     tmpl["mailMode"] = mail_mode if mail_mode in MAIL_MODES else "required"
     tmpl["forceChange"] = bool(raw.get("forceChange", True))
@@ -145,7 +153,7 @@ def get_templates(user: dict = Depends(get_current_user)):
         for t in safe_sort_templates(load_json(TEMPLATES_FILE, []))
         if isinstance(t, dict)
     ]
-    if user.get("role") != "Administrator":
+    if not is_admin(user):
         # Static passwords are visible to administrators only.
         tmpls = [{k: v for k, v in t.items() if k != "staticPwd"} for t in tmpls]
     return tmpls

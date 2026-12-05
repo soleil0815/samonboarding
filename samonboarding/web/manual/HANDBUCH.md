@@ -37,7 +37,7 @@ SAMONBOARDING ist eine Weboberfläche für den Lebenszyklus von Benutzerkonten i
 | **Austritt** (Offboarding) | Konto deaktivieren, aus allen Gruppen nehmen, in die Ziel-OU verschieben; rückgängig machen |
 | **Konten löschen** | Deaktivierte Konten samt Profil- und Basisordnern endgültig löschen (nur Administratoren) |
 | **Templates** | Vorlagen für das Onboarding |
-| **E-Mail-Benachrichtigung** | SMTP-Server und welche Mails verschickt werden |
+| **E-Mail-Benachrichtigung** | SMTP-Server und welche Mails verschickt werden (nur Administratoren) |
 | **AD-Struktur** | Übersicht über alle OUs und Gruppen der Domäne (nur Administratoren) |
 | **Berichte** | Wer hat wann was getan, Programm-Meldungen (nur Administratoren) |
 | **Zertifikat** | HTTPS-Zertifikat hochladen (nur Administratoren) |

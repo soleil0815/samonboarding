@@ -73,6 +73,40 @@ fs_c.denied.add("\\\\fs1\\redir$\\aalt")
 ok, e = raises(lambda: X(exm(DN_ALT, s["planId"], "aalt"), adm), 409)
 check("Zugriff entzogen -> 409, nichts geloescht", ok and not writes(fs_c) and DN_ALT in D)
 
+# Code audit 2026-12: a folder that grew since the simulation is not deleted (never more than simulated)
+fs_grow = mkfs(clean=True)
+s = sim(DN_ALT, fsobj=fs_grow)
+fs_grow.tree["\\\\fs1\\home$\\aalt"] = ["h.txt", "Projekt"]
+fs_grow.tree["\\\\fs1\\home$\\aalt\\projekt"] = ["p1.dat", "p2.dat"]
+fs_grow.tree["\\\\fs1\\home$\\aalt\\projekt\\p1.dat"] = 10**6
+fs_grow.tree["\\\\fs1\\home$\\aalt\\projekt\\p2.dat"] = 10**6
+ok, e = raises(lambda: X(exm(DN_ALT, s["planId"], "aalt"), adm), 409)
+check("Audit 2026-12: Ordner mit mehr Inhalt als simuliert -> 409, nichts geloescht",
+      ok and not writes(fs_grow) and DN_ALT in D and "mehr als bei der Simulation" in e.detail, e.detail if e else "")
+
+# Code audit 2026-12: base paths inside each other - a base path (with other people's folders) is never a target
+add("CN=Azubis Alt,OU=Disabled," + B, objectClass=["top", "person", "organizationalPerson", "user"],
+    sAMAccountName="azubis", userAccountControl="514")
+dele.save_deletion_config(cfg_m(profile=loc_m(enabled=False), folderRedirection=loc_m(enabled=False),
+                                home=loc_m(enabled=True, roots=["\\\\fs1\\home$", "\\\\fs1\\home$\\azubis"])), adm)
+fs_nest = FakeFS({
+    "\\\\fs1\\home$": ["azubis"],
+    "\\\\fs1\\home$\\azubis": ["tina"],
+    "\\\\fs1\\home$\\azubis\\tina": ["thesis.docx"],
+    "\\\\fs1\\home$\\azubis\\tina\\thesis.docx": 1234,
+})
+DN_AZ = "CN=Azubis Alt,OU=Disabled," + B
+s = sim(DN_AZ, fsobj=fs_nest)
+az = [t for t in s["targets"] if t["path"].lower() == "\\\\fs1\\home$\\azubis"]
+check("Audit 2026-12: verschachtelter Basispfad ist kein Loeschziel",
+      az and az[0]["status"] not in ("found", "takeover") and "Basispfad" in (az[0].get("message") or ""), az)
+if s["planId"]:
+    X(exm(DN_AZ, s["planId"], "azubis"), adm)
+check("Audit 2026-12: Ordner anderer Konten im Basispfad bleiben",
+      "\\\\fs1\\home$\\azubis\\tina\\thesis.docx" in fs_nest.tree and not writes(fs_nest), writes(fs_nest))
+D.pop(DN_AZ, None)
+dele.save_deletion_config(cfg_m(), adm)
+
 # AD attribute redirected to a shared folder after simulation: only what was simulated is deleted
 fs_d = mkfs(clean=True)
 s = sim(DN_ALT, fsobj=fs_d)

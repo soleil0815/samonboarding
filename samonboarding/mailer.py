@@ -10,7 +10,7 @@ import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate
 
-from .config import SMTP_CONFIG_FILE, VERSION, default_smtp_config
+from .config import SMTP_CONFIG_FILE, default_smtp_config
 from .config import SMTP_UNENCRYPTED as UNENCRYPTED
 from .i18n import current_lang
 from .i18n import tr as translate
@@ -53,9 +53,12 @@ def render_mail(operator, title, accent, intro, rows):
     rows = [(translate(label), _translate_value(value, kind), kind) for label, value, kind in rows]
     greeting = translate(f"Hallo {operator},") if operator else translate("Hallo,")
     closing = translate("Mit freundlichen Grüßen")
+    from .updatecheck import installed  # late: updatecheck loads the routers
+
+    release = installed()  # code audit 2026-12: the installed release including -sN, as the changelog says
     text_lines = [greeting, "", intro, ""]
     text_lines += [f"{label} {value}" for label, value, _ in rows]
-    text_lines += ["", closing, f"SAMONBOARDING Suite v{VERSION}", ""]
+    text_lines += ["", closing, f"SAMONBOARDING Suite v{release}", ""]
     body_text = "\n".join(text_lines)
 
     tr = []
@@ -87,7 +90,7 @@ def render_mail(operator, title, accent, intro, rows):
         <table style="width: 100%; border-collapse: collapse; margin: 20px 0; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px;">
             {rows_html}
         </table>
-        <p style="font-size: 13px; color: #475569;">{html.escape(str(closing))}<br><strong>SAMONBOARDING Suite v{VERSION}</strong></p>
+        <p style="font-size: 13px; color: #475569;">{html.escape(str(closing))}<br><strong>SAMONBOARDING Suite v{release}</strong></p>
     </div>
 </body>
 </html>"""

@@ -262,7 +262,13 @@ def check_user_role(conn, search_base, username, bind_user="", raise_errors=Fals
 
 
 def is_admin(user):
-    return (user or {}).get("role") == "Administrator"
+    """Administrator role - code audit 2026-12: with the same live re-check as require_admin (at most every few
+    minutes), so that routes which only relax the operator limits for administrators do not trust a role from a
+    login hours ago."""
+    if (user or {}).get("role") != "Administrator":
+        return False
+    _recheck_admin_role(user)
+    return True
 
 
 def reject_special_dn(dn):

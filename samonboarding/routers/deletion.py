@@ -321,11 +321,25 @@ def _inside_other_account_folder(conn, search_base, target_path, own_dn):
 def plan_targets(conn, cfg, entry, sam, search_base):
     """All possible folders of the account; folders that also belong to other accounts are excluded."""
     targets, shared = [], {}
+    # Code audit 2026-12: base paths may lie inside each other (\\fs\home$ and \\fs\home$\azubis). A folder that
+    # is itself a configured base path, or contains one, holds other people's folders: never a target.
+    root_keys = set()
+    for kind in KINDS:
+        for root in (cfg.get(kind) or {}).get("roots", []):
+            try:
+                root_keys.add(_path_key(normalize_unc(root)))
+            except ValueError:
+                continue
     for kind in KINDS:
         attr = ATTR_OF_KIND.get(kind)
         raw = entry.text(attr) if attr else ""
         for target in build_targets(kind, cfg[kind], sam, raw):
             if target["path"] and not target["skip"]:
+                key = _path_key(target["path"])
+                if any(r[:2] == key[:2] and r[2][: len(key[2])] == key[2] for r in root_keys):
+                    target["skip"] = "Ist selbst ein Basispfad oder enthält einen - enthält die Ordner anderer Konten."
+                    targets.append(target)
+                    continue
                 # Code audit 2026-11b: compare every folder (also folder redirection, which has no AD attribute of
                 # its own) with BOTH attributes of all other accounts - a profile can lie in a home share and vice versa
                 others = sorted(
@@ -463,7 +477,12 @@ _running = set()
 _running_lock = threading.Lock()
 
 
-def store_plan(user, user_dn, sam, paths):
+def _counts(found):
+    """Simulated contents per folder (code audit 2026-12): the deletion refuses folders that grew since then."""
+    return {r["path"].lower(): [r.get("files", 0), r.get("dirs", 0)] for r in found}
+
+
+def store_plan(user, user_dn, sam, paths, counts=None):
     token = secrets.token_urlsafe(24)
     expires = time.time() + PLAN_TTL_SECONDS
     with _plans_lock:
@@ -476,6 +495,7 @@ def store_plan(user, user_dn, sam, paths):
             "dn": user_dn,
             "sam": sam,
             "paths": list(paths),
+            "counts": dict(counts or {}),
             "expires": expires,
         }
     return token, expires
@@ -725,7 +745,9 @@ def simulate_deletion(data: DeletionSimulateModel, user: dict = Depends(get_curr
         found = info["found"]
         plan_id, expires = (None, None)
         if not info["blockers"]:
-            plan_id, expires = store_plan(user, info["entry"].dn, info["sam"], [r["path"] for r in found])
+            plan_id, expires = store_plan(
+                user, info["entry"].dn, info["sam"], [r["path"] for r in found], _counts(found)
+            )
         info_log.update(found=len(found), files=sum(r["files"] for r in found), size=sum(r["size"] for r in found))
 
     return {
@@ -776,6 +798,7 @@ def simulate_deletion_batch(data: DeletionBatchSimulateModel, user: dict = Depen
                                 "sam": info["sam"],
                                 "name": item["name"],
                                 "paths": [r["path"] for r in info["found"]],
+                                "counts": _counts(info["found"]),
                             }
                         )
                 items.append(item)
@@ -815,6 +838,13 @@ def _verify_unchanged(cfg, plan, fresh):
                 problems.append(f"{r['path']}: {r['message'] or r['status']}")
             elif not any(is_strictly_below(r["path"], root) for root in cfg[r["kind"]]["roots"]):
                 problems.append(f"{r['path']}: liegt nicht mehr unter einem freigegebenen Basispfad")
+            elif r["status"] in FOUND and key in plan.get("counts", {}):
+                files, dirs = plan["counts"][key]
+                if r.get("files", 0) > files or r.get("dirs", 0) > dirs:
+                    problems.append(
+                        f"{r['path']}: enthält jetzt mehr als bei der Simulation "
+                        f"({r.get('files', 0)} statt {files} Dateien, {r.get('dirs', 0)} statt {dirs} Ordner)"
+                    )
         elif r["status"] in FOUND:
             problems.append(f"{r['path']}: neu hinzugekommen")
     problems.extend(f"{p}: nicht mehr Teil des Ergebnisses" for p in plan["paths"] if p.lower() not in seen)

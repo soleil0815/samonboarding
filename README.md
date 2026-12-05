@@ -215,7 +215,7 @@ All settings are in the file **`.env`** (template: `env.example` in the release 
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | `data/tls/cert.pem`, `data/tls/key.pem` | Your own certificate and key (PEM) |
 | `LOGIN_MAX_ATTEMPTS` | `5` | Failed attempts per user and IP before a temporary lock |
 | `LOGIN_LOCK_MINUTES` | `5` | Duration of the lock in minutes |
-| `DATA_DIR` | `<project>/data` | Data directory (inside the container `/app/data`) |
+| `DATA_DIR` | `<project>/data` | Data directory – only for running without Docker; in the container it is always `/app/data` (`./data` on the host), do not set it in `.env` |
 | `TZ` | `Europe/Berlin` | Time zone for reports and mails (e.g. `Europe/London`, `UTC`) |
 | `DOCKER_SUBNET` | `172.30.80.0/24` | Subnet of the container's Docker network. Only change it if it overlaps with your network |
 | `AUDIT_RETENTION_DAYS` | `365` | Data protection: older report entries (changes) are deleted daily. `0` = unlimited |
@@ -807,7 +807,7 @@ sudo docker compose exec samonboarding python -m samonboarding.diagnose
 
 | Message / symptom | Cause and fix |
 |---|---|
-| *Domain Controller … nicht erreichbar* (not reachable) | Port 636 not reachable from the Docker host, firewall or wrong `AD_DC_IP`. Test: `openssl s_client -connect DC:636` (see [section 5](#5-preparing-active-directory)). With a name: check DNS |
+| *Domain Controller … nicht erreichbar* (not reachable) | Neither port 636 (LDAPS) nor port 389 (encrypted LDAP; for Kerberos also 88) reachable from the Docker host: firewall or wrong `AD_DC_IP`. Test: `openssl s_client -connect DC:636` (see [section 5](#5-preparing-active-directory)). With a name: check DNS. With `LDAP_CA_FILE`: the DC certificate may have been rejected – see the log |
 | *LDAP-Anmeldung fehlgeschlagen* (LDAP sign-in failed) | Wrong user name or password, account locked or disabled. One attempt per sign-in counts against the AD lockout |
 | *Zugriff verweigert: Sie müssen Mitglied der Gruppe …* (access denied) | The user is neither administrator nor operator. Check group membership. For `CUSTOM_OPERATOR_GROUP` the **sAMAccountName** counts. New memberships apply after signing in again |
 | *SMTP-Server … nicht erreichbar* (not reachable) / mails are not sent | Check the server name and port in the SMTP settings and that the network or firewall allows the connection from the Docker host to the mail server. Then check with *Send test email* |

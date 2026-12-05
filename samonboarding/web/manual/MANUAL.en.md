@@ -39,7 +39,7 @@ SAMONBOARDING is a web interface for the life cycle of user accounts in Active D
 | **Leaving** (offboarding) | Disable an account, remove it from all groups, move it to the target OU; undo |
 | **Delete accounts** | Permanently delete disabled accounts together with their profile and home folders (administrators only) |
 | **Templates** | Templates for onboarding |
-| **E-mail notification** | SMTP server and which mails are sent |
+| **E-mail notification** | SMTP server and which mails are sent (administrators only) |
 | **AD structure** | Overview of all OUs and groups of the domain (administrators only) |
 | **Reports** | Who did what and when, program messages (administrators only) |
 | **Certificate** | Upload the HTTPS certificate (administrators only) |

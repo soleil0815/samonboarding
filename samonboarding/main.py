@@ -151,6 +151,10 @@ CSP = (
 )
 
 
+def _allow_http():
+    return os.environ.get("ALLOW_HTTP", "").lower() in ("1", "true", "yes")
+
+
 def _same_origin(request: Request):
     """Allow write requests only from our own site (second safeguard against CSRF besides SameSite=Strict)."""
     origin = request.headers.get("origin") or ""
@@ -160,7 +164,12 @@ def _same_origin(request: Request):
             return True  # e.g. scripts/healthcheck without a browser - browsers always send Origin on POST
         origin = "/".join(referer.split("/")[:3])
     host = (request.headers.get("host") or "").lower()
-    return origin.lower() in (f"https://{host}", f"http://{host}")
+    # Code audit 2026-12: the program only speaks HTTPS - a page on http://<same host> is a different site (e.g. one a
+    # network attacker serves) and must not send write requests; http:// only with ALLOW_HTTP (development)
+    allowed = [f"https://{host}"]
+    if _allow_http():
+        allowed.append(f"http://{host}")
+    return origin.lower() in allowed
 
 
 @_http_middleware
@@ -190,7 +199,7 @@ async def _request_guard(request: Request, call_next):
 async def _https_only(request: Request, call_next):
     """HTTPS only. The server (python -m samonboarding.serve) has no HTTP port anyway - this is the second
     safeguard in case the app is ever started without TLS. ALLOW_HTTP=true only for development."""
-    if request.url.scheme != "https" and os.environ.get("ALLOW_HTTP", "").lower() not in ("1", "true", "yes"):
+    if request.url.scheme != "https" and not _allow_http():
         return JSONResponse(status_code=403, content={"detail": "Nur über HTTPS erreichbar."})
     return await call_next(request)
 

@@ -84,6 +84,9 @@ def _stamp(ts=None):
 # ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
+MAX_FIELD = 2048  # code audit 2026-12: actor/action/target are names and DNs - never megabytes
+
+
 def write_audit(actor, action, target="", ok=True, details=None, ts=None):
     local, utc = _stamp(ts)
     with _db() as conn:
@@ -92,9 +95,9 @@ def write_audit(actor, action, target="", ok=True, details=None, ts=None):
             (
                 local,
                 utc,
-                str(actor or ""),
-                str(action or ""),
-                str(target or ""),
+                str(actor or "")[:MAX_FIELD],
+                str(action or "")[:MAX_FIELD],
+                str(target or "")[:MAX_FIELD],
                 1 if ok else 0,
                 json.dumps(details or {}, ensure_ascii=False, default=str),
             ),

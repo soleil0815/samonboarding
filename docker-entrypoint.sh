@@ -17,8 +17,10 @@ DATA=/app/data
 # Health check of the image (HEALTHCHECK): Docker runs it as the container user - with "user: 0:0" that is root.
 # It never runs as root either: give up all rights first. An empty HTTPS_PORT= in .env means the default (9500).
 if [ "${1:-}" = healthcheck ]; then
+    # Proxy variables from .env (HTTPS_PROXY ...) must not apply to this local check: no proxy at all.
     PORT="${HTTPS_PORT:-9500}"
-    set -- python -I -c "import ssl, urllib.request; urllib.request.urlopen('https://localhost:$PORT/api/public-config', timeout=3, context=ssl._create_unverified_context())"
+    case "$PORT" in *[!0-9]*) PORT=9500 ;; esac
+    set -- python -I -c "import ssl, urllib.request as u; u.build_opener(u.ProxyHandler({}), u.HTTPSHandler(context=ssl._create_unverified_context())).open('https://localhost:$PORT/api/public-config', timeout=3)"
     if [ "$(id -u)" = 0 ]; then
         exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --clear-groups --inh-caps=-all -- "$@"
     fi

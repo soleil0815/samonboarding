@@ -215,7 +215,7 @@ Alle Einstellungen stehen in der Datei **`.env`** (Vorlage: `env.example` am Rel
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | `data/tls/cert.pem`, `data/tls/key.pem` | Eigenes Zertifikat und Schlüssel (PEM) |
 | `LOGIN_MAX_ATTEMPTS` | `5` | Fehlversuche je Benutzer und IP, bis zeitweise gesperrt wird |
 | `LOGIN_LOCK_MINUTES` | `5` | Dauer der Sperre in Minuten |
-| `DATA_DIR` | `<Projekt>/data` | Speicherort für Daten (im Container `/app/data`) |
+| `DATA_DIR` | `<Projekt>/data` | Speicherort für Daten – nur für den Betrieb ohne Docker; im Container immer `/app/data` (`./data` auf dem Host), nicht in der `.env` setzen |
 | `TZ` | `Europe/Berlin` | Zeitzone für Berichte und Mails (z. B. `Europe/Vienna`, `UTC`) |
 | `DOCKER_SUBNET` | `172.30.80.0/24` | Subnetz des Docker-Netzes des Containers. Nur ändern, wenn es sich mit deinem Netz überschneidet |
 | `AUDIT_RETENTION_DAYS` | `365` | Datenschutz: Berichte (Änderungen), die älter sind, werden täglich gelöscht. `0` = unbegrenzt |
@@ -807,7 +807,7 @@ sudo docker compose exec samonboarding python -m samonboarding.diagnose
 
 | Meldung / Symptom | Ursache und Lösung |
 |---|---|
-| *Domain Controller … nicht erreichbar* | Port 636 vom Docker-Host nicht erreichbar, Firewall oder falsche `AD_DC_IP`. Test: `openssl s_client -connect DC:636` (siehe [Abschnitt 5](#5-active-directory-vorbereiten)). Bei einem Namen: DNS prüfen |
+| *Domain Controller … nicht erreichbar* | Weder Port 636 (LDAPS) noch Port 389 (verschlüsseltes LDAP; für Kerberos auch 88) vom Docker-Host erreichbar: Firewall oder falsche `AD_DC_IP`. Test: `openssl s_client -connect DC:636` (siehe [Abschnitt 5](#5-active-directory-vorbereiten)). Bei einem Namen: DNS prüfen. Mit `LDAP_CA_FILE`: Das Zertifikat des DC wurde eventuell abgelehnt – siehe Protokoll |
 | *LDAP-Anmeldung fehlgeschlagen. Bitte Zugangsdaten prüfen.* | Benutzername oder Passwort falsch, Konto gesperrt oder deaktiviert. Ein Versuch pro Anmeldung zählt gegen die AD-Kontosperre |
 | *Zugriff verweigert: Sie müssen Mitglied der Gruppe …* | Der Benutzer ist weder Administrator noch Operator. Gruppenmitgliedschaft prüfen. Bei `CUSTOM_OPERATOR_GROUP` zählt der **sAMAccountName**. Neue Mitgliedschaften gelten nach einer neuen Anmeldung |
 | *SMTP-Server … nicht erreichbar* / Mails gehen nicht raus | Servername und Port in den SMTP-Einstellungen prüfen und ob Netzwerk bzw. Firewall die Verbindung vom Docker-Host zum Mailserver erlauben. Danach mit *Test-Mail senden* prüfen |

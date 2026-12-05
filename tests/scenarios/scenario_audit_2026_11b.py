@@ -117,9 +117,24 @@ rec = store.get(again)
 check("zweites Offboarding behält den ersten Eintrag", again == rid and rec["original_ou"] == "OU=Staff," + B
       and len(rec["groups"]) == 2, rec)
 
-r = R.restore_account(rid, RM(), BackgroundTasks(), op)
+MAILS = []
+_orig_render = R.render_mail
+R.render_mail = lambda *a, **kw: (MAILS.append(a[4]), _orig_render(*a, **kw))[1]
+_orig_load = R.load_json
+R.load_json = lambda path, default=None: (
+    {"notifyOffboarding": True} if path == R.SMTP_CONFIG_FILE else _orig_load(path, default)
+)
+op["email"] = "op@firma.local"
+bg = BackgroundTasks()
+r = R.restore_account(rid, RM(), bg, op)
+R.render_mail, R.load_json = _orig_render, _orig_load
 check("Operator-Wiederherstellung ohne die fremde Gruppe", ERIK in D and ERIK not in D["CN=Secret,CN=Users," + B]["member"]
       and ERIK in D["CN=VPN,OU=Groups," + B]["member"], r)
+# code audit 2026-12: the mail lists only the groups really assigned, the audit names the skipped ones
+groups_row = [row for row in (MAILS[-1] if MAILS else []) if row[0] == "Gruppen:"]
+check("Audit 2026-12: Mail nennt nur wirklich zugewiesene Gruppen", groups_row and groups_row[0][1] == "VPN", MAILS)
+check("Audit 2026-12: Protokoll nennt übersprungene Gruppen", '"groupsSkipped": ["Secret"]' in M["audit_jsonl"](),
+      M["audit_jsonl"]()[-600:])
 
 # the source OU was removed from the offboarding: operators no longer see or restore the entry
 M["execute_offboarding"](OB(userDn=ERIK), BackgroundTasks(), adm)
@@ -127,7 +142,11 @@ add("OU=Other," + B, objectClass=["top", "organizationalUnit"], name="Other")
 M["save_offboarding_config"](M["OffboardingConfigModel"](sourceOus=["OU=Other," + B], targetOu="OU=Archive," + B), adm)
 check("Operator sieht Einträge fremder OUs nicht", R.list_records(op)["records"] == [] and len(R.list_records(adm)["records"]) == 1)
 rid = R.list_records(adm)["records"][0]["id"]
-ok, e = raises(lambda: R.restore_account(rid, RM(targetOu="OU=Other," + B), BackgroundTasks(), op), 400, "Nur Administratoren")
+ok, e = raises(lambda: R.restore_account(rid, RM(targetOu="OU=Other," + B), BackgroundTasks(), op), 404)
 check("Operator kann es auch nicht direkt wiederherstellen", ok, getattr(e, "detail", e))
+# code audit 2026-12: and the preview does not show it either (names, groups, who offboarded it)
+ok, e = raises(lambda: R.preview_restore(rid, "", op), 404)
+check("Audit 2026-12: Operator bekommt keine Vorschau fremder Einträge", ok, getattr(e, "detail", e))
+check("Audit 2026-12: Admin sieht die Vorschau weiter", R.preview_restore(rid, "", adm)["sam"] == "echef")
 
 print(f"\n{PASS} checks passed")

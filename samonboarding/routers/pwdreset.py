@@ -95,10 +95,17 @@ def execute_pwdreset(data: PwdResetActionModel, background: BackgroundTasks, use
             ok = conn.modify(user_dn, {"unicodePwd": [(ldap3.MODIFY_REPLACE, [raw_pwd])]})
             ensure(conn, ok, "Passwort setzen", PWD_HINT)
 
-            if data.forceChange and not conn.modify(user_dn, {"pwdLastSet": [(ldap3.MODIFY_REPLACE, [0])]}):
-                warnings.append("Änderung beim nächsten Login konnte nicht erzwungen werden: " + ldap_error_text(conn))
-            if data.unlockAccount and not conn.modify(user_dn, {"lockoutTime": [(ldap3.MODIFY_REPLACE, [0])]}):
-                warnings.append("Kontensperre konnte nicht aufgehoben werden: " + ldap_error_text(conn))
+            forced = unlocked = False
+            if data.forceChange:
+                forced = conn.modify(user_dn, {"pwdLastSet": [(ldap3.MODIFY_REPLACE, [0])]})
+                if not forced:
+                    warnings.append(
+                        "Änderung beim nächsten Login konnte nicht erzwungen werden: " + ldap_error_text(conn)
+                    )
+            if data.unlockAccount:
+                unlocked = conn.modify(user_dn, {"lockoutTime": [(ldap3.MODIFY_REPLACE, [0])]})
+                if not unlocked:
+                    warnings.append("Kontensperre konnte nicht aufgehoben werden: " + ldap_error_text(conn))
         info["warnings"] = warnings
 
     smtp_cfg = load_json(SMTP_CONFIG_FILE, default_smtp_config)
@@ -112,8 +119,10 @@ def execute_pwdreset(data: PwdResetActionModel, background: BackgroundTasks, use
                 ("Mitarbeiter:", f"{display_name} ({sam_name})", "bold"),
                 ("UPN:", upn_name, "mono"),
                 ("Neues Passwort:", password, "pwd"),
-                ("Änderung bei Login:", "Ja" if data.forceChange else "Nein", ""),
-                ("Sperre aufgehoben:", "Ja" if data.unlockAccount else "Nein", ""),
+                # code audit 2026-12: what really happened, not what was asked for
+                ("Änderung bei Login:", "Ja" if forced else "Nein", ""),
+                ("Sperre aufgehoben:", "Ja" if unlocked else "Nein", ""),
+                *([("Hinweise:", "; ".join(warnings), "bad")] if warnings else []),
             ],
         )
         background.add_task(

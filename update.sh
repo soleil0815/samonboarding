@@ -134,6 +134,15 @@ compose_version() {  # SAMONBOARDING_COMPOSE of a docker-compose.yml (0 = older 
 
 current_container() { dc ps -q "$SERVICE" 2>/dev/null | head -n 1; }
 
+refuse_before_2() {  # $1 = version to start: images before 2.0 have no start script - with the docker-compose.yml of
+    # 2.x ("user: 0:0") they would run as root. Only with an old docker-compose.yml (without SAMONBOARDING_COMPOSE).
+    case "$1" in
+        0.*|1.*)
+            [ "$(compose_version docker-compose.yml)" = 0 ] \
+                || fail "Version $1: versions before 2.0 cannot be started with this docker-compose.yml (they would run as root)." ;;
+    esac
+}
+
 image_label() {  # program version of an image
     docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null || true
 }
@@ -216,8 +225,10 @@ do_update() {
         WANT_VERSION="${loaded##*:}"; SET_VERSION=1
         ok "Loaded: $loaded"
     fi
+    [ "$SET_VERSION" = 0 ] || refuse_before_2 "$WANT_VERSION"
     [ "$SET_VERSION" = 0 ] || env_set SAMONBOARDING_VERSION "$WANT_VERSION"
     version="$(env_get SAMONBOARDING_VERSION)"
+    refuse_before_2 "$version"
     ref="$IMAGE_REPO:${version:-latest}"
 
     old_cid="$(current_container)"
@@ -276,6 +287,7 @@ do_update() {
 # --- restore ----------------------------------------------------------------------------------------------------------
 do_restore() {
     file="$RESTORE_FILE"
+    if [ "$SET_VERSION" = 1 ]; then refuse_before_2 "$WANT_VERSION"; else refuse_before_2 "$(env_get SAMONBOARDING_VERSION)"; fi
     case "$file" in
         data/backups/*|./data/backups/*|"$HERE"/data/backups/*) ;;
         *) fail "Only backups from data/backups can be restored." ;;
@@ -303,7 +315,8 @@ do_restore() {
         if [ $# -gt 0 ]; then
             # nothing is deleted unless the safety copy is complete and readable (disk full, no rights ...)
             safe="backups/vor-wiederherstellen-$stamp.tar.gz"
-            (umask 077 && tar -czf "$safe.tmp" "$@") || { rm -f "$safe.tmp"; exit 1; }
+            # "--": names in data/ come from the app and must never be read as tar options (e.g. --checkpoint-action)
+            (umask 077 && tar -czf "$safe.tmp" -- "$@") || { rm -f "$safe.tmp"; exit 1; }
             gzip -t "$safe.tmp" && tar -tzf "$safe.tmp" >/dev/null || { rm -f "$safe.tmp"; exit 1; }
             mv "$safe.tmp" "$safe" || exit 1
             chmod 600 "$safe" 2>/dev/null || true
@@ -383,6 +396,10 @@ crosses_mount() {  # is the folder $1 (or anything inside) on another file syste
 }
 
 do_cleanup() {
+    # only in an installation folder: never clear program-like files (scripts/, .git, README.md ...) elsewhere
+    if ! grep -Eq 'SAMONBOARDING_COMPOSE|ghcr.io/soleil0815/samonboarding' docker-compose.yml 2>/dev/null || [ ! -d data ]; then
+        fail "This folder is not a SAMONBOARDING installation (docker-compose.yml with SAMONBOARDING_COMPOSE and data/ are missing) - nothing deleted."
+    fi
     for name in $PROTECTED_NAMES; do protect "$HERE/$name"; done
     # folders mounted into any container (e.g. data in another place) are protected as well
     for c in $(docker ps -aq 2>/dev/null); do
