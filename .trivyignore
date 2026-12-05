@@ -18,11 +18,3 @@
 # starting with "# automatic " marks them; the pull request check compares them with main).
 #
 # Without entries = nothing is ignored.
-
-# --- Automatic temporary exceptions (written by the security update and the release - do not edit) ---
-
-# automatic 2026-12-05: HIGH libssl3t64 3.5.9-1~deb13u1 (fix 3.5.10-1~deb13u1), openssl 3.5.9-1~deb13u1 (fix 3.5.10-1~deb13u1), openssl-provider-legacy 3.5.9-1~deb13u1 (fix 3.5.10-1~deb13u1) - fixed version not installable in the build yet
-CVE-2026-107494 exp:2026-12-19
-
-# automatic 2026-12-05: HIGH libssl3t64 3.5.9-1~deb13u1 (fix 3.5.10-1~deb13u1), openssl 3.5.9-1~deb13u1 (fix 3.5.10-1~deb13u1), openssl-provider-legacy 3.5.9-1~deb13u1 (fix 3.5.10-1~deb13u1) - fixed version not installable in the build yet
-CVE-2026-124709 exp:2026-12-19
