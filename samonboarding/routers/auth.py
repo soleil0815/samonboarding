@@ -86,7 +86,11 @@ def bind_error_message(reason):
     if "invalidcredentials" in text.replace(" ", ""):
         return BIND_REASONS["52e"]
     log.warning("LDAP-Anmeldung fehlgeschlagen: %s", reason)
-    return "LDAP-Anmeldung fehlgeschlagen. Details stehen im Protokoll."
+    # not signed in yet: the Diagnose page is out of reach, the server log is not
+    return (
+        "LDAP-Anmeldung fehlgeschlagen. Bitte erneut versuchen. Hilft das nicht: Administratoren finden die Ursache "
+        "mit „docker compose logs“ auf dem Server."
+    )
 
 
 MAX_LOGIN_NAME = 256  # user principal name or DOMAIN\\user

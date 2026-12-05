@@ -263,7 +263,10 @@ def ldap_connection(dc_ip, bind_user, password):
                     log.warning("LDAP-Verbindung zu %s (%s) fehlgeschlagen: %s", dc_ip, kind, e)
         if conn is None:
             # details (socket errors) are logged above, not in the message to the browser
-            raise DcUnreachable(f"Domain Controller {dc_ip} nicht erreichbar. Details stehen im Protokoll.")
+            raise DcUnreachable(
+                f"Domain Controller {dc_ip} nicht erreichbar. Bitte Netzwerk und DC prüfen. Die genaue Ursache "
+                "zeigen die Seite „Diagnose“ oder „docker compose logs“ auf dem Server."
+            )
         yield conn
     finally:
         if conn is not None:
