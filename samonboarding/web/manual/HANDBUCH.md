@@ -40,7 +40,7 @@ SAMONBOARDING ist eine Weboberfläche für den Lebenszyklus von Benutzerkonten i
 | **E-Mail-Benachrichtigung** | SMTP-Server und welche Mails verschickt werden (nur Administratoren) |
 | **AD-Struktur** | Übersicht über alle OUs und Gruppen der Domäne (nur Administratoren) |
 | **Berichte** | Wer hat wann was getan, Programm-Meldungen (nur Administratoren) |
-| **Zertifikat** | HTTPS-Zertifikat hochladen (nur Administratoren) |
+| **Zertifikat** | HTTPS-Zertifikat hochladen, gemerkte Zertifikate der Domain Controller ansehen (nur Administratoren) |
 | **Diagnose** | Anonymes Diagnosepaket für die Fehlersuche (nur Administratoren) |
 | **Neuigkeiten** | Was sich in den installierten Versionen geändert hat. Ein kleiner Punkt zeigt eine neue Version an, ein oranger Punkt ein Sicherheitsupdate |
 
@@ -315,6 +315,15 @@ Menü **Zertifikat** (nur Administratoren). Die Seite zeigt das aktuelle Zertifi
 
 Mit **Prüfen und übernehmen** wird geprüft, ob Zertifikat und Schlüssel zusammenpassen und gültig sind. Das neue Zertifikat gilt **sofort**; danach die Seite neu laden. Das alte bleibt als Sicherung erhalten. 30 Tage vor Ablauf erscheint eine Warnung im Protokoll.
 
+### Vertrauenswürdige DC-Zertifikate
+
+Das ist die Gegenrichtung: Damit prüft SAMONBOARDING, dass es wirklich mit dem Domain Controller spricht. Einzurichten ist nichts. Bei der ersten LDAPS-Verbindung merkt sich das Programm das Zertifikat des DC (die ausstellende CA, bei Samba das Zertifikat selbst) und prüft danach jede Anmeldung dagegen, **bevor das Passwort gesendet wird**. Die Tabelle zeigt jeden gemerkten DC mit Zertifikat, Fingerabdruck, Gültigkeit und letzter Nutzung, darüber steht, wie die Verbindung zum DC gerade läuft.
+
+- Erneuert der DC sein Zertifikat bei derselben CA, gilt es weiter.
+- Zeigt der DC ein Zertifikat einer anderen CA (oder jemand im Netz gibt sich als DC aus), wird die Anmeldung abgelehnt: *Der Domain Controller zeigt ein anderes Zertifikat als beim ersten Kontakt*. War der Wechsel gewollt, setzt ein Administrator das gemerkte Zertifikat **auf dem Server** zurück (in der Oberfläche bewusst nicht möglich): `sudo docker compose exec samonboarding python -m samonboarding.dc_pins reset`. Die nächste Anmeldung merkt sich das neue.
+- Stehen hinter dem eingestellten Namen mehrere DCs und hat ein weiterer DC ein **selbst ausgestelltes** Zertifikat (Samba), wartet er auf **Freigabe**: Er erscheint unter *Wartet auf Freigabe*, und die Startseite zeigt einen Hinweis. Den Fingerabdruck mit dem Zertifikat auf dem DC vergleichen (z. B. `openssl x509 -in /var/lib/samba/private/tls/cert.pem -noout -fingerprint -sha256`), dann **Freigeben** oder **Verwerfen**.
+- Mit `LDAP_CA_FILE` in der `.env` prüft das Programm stattdessen gegen diese CA-Datei.
+
 ---
 
 ## 15. Datenschutz
@@ -389,6 +398,7 @@ docker compose logs -f
 | *Zu viele fehlgeschlagene Anmeldungen* | Einige Minuten warten |
 | *Domain Controller … nicht erreichbar* | DC aus, Netzwerk oder Firewall. Administrator informieren |
 | *Passwort setzen fehlgeschlagen* | Passwort entspricht nicht der Richtlinie, oder dir fehlen Rechte auf der OU. Selten: die Verbindung zum DC ist unverschlüsselt (`LDAP_ALLOW_PLAIN`) – das Diagnosepaket zeigt die Verbindungsart |
+| *Der Domain Controller zeigt ein anderes Zertifikat als beim ersten Kontakt* | Das Zertifikat des DC hat sich geändert. Gewollt (neue CA, neues Samba-Zertifikat): auf dem Server `sudo docker compose exec samonboarding python -m samonboarding.dc_pins reset`, dann neu anmelden. Nicht gewollt: Netz prüfen – jemand könnte sich als DC ausgeben ([Zertifikat](#14-zertifikat)) |
 | Diagnosepaket: *kein LDAPS, verschlüsselt mit NTLM* | Der DC hat kein Zertifikat. Alles funktioniert, auch Passwörter setzen. Besser: Kerberos (`AD_DC_IP` als DNS-Name des DC, Port 88 offen, Uhrzeit stimmt) oder ein Zertifikat auf dem DC (README, Abschnitt 5) |
 | *insufficientAccessRights* | Dir fehlen im AD Rechte auf dieser OU (Delegierung) |
 | *Dieses Konto ist geschützt* | Mitglied einer privilegierten Gruppe. Gewollter Schutz |

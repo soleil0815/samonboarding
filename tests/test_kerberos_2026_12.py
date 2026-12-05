@@ -195,16 +195,23 @@ class UnverifiedLdapsNoticeTests(unittest.TestCase):
         from samonboarding.routers import auth
 
         admin = {"role": "Administrator"}
-        cases = (("", "ldaps", True), ("/app/data/ca.pem", "ldaps", False), ("", "ldap-sealed-kerberos", False))
-        for ca, kind, shown in cases:
+        cases = (
+            ("", "ldaps", "trust", True),
+            ("", "ldaps", "auto", False),  # 2.13.0: the certificate is pinned and checked (dc_pins)
+            ("/app/data/ca.pem", "ldaps", "trust", False),
+            ("", "ldap-sealed-kerberos", "trust", False),
+        )
+        for ca, kind, mode, shown in cases:
             with contextlib.ExitStack() as stack:
                 stack.enter_context(mock.patch.object(ldap_client, "LDAP_CA_FILE", ca))
+                stack.enter_context(mock.patch.object(ldap_client._config, "LDAP_CERT_MODE", mode))
+                stack.enter_context(mock.patch.object(auth.dc_pins_mod, "pending", return_value={}))
                 stack.enter_context(mock.patch.dict(ldap_client.last_transport, {"kind": kind, "dc": "dc01"}))
                 stack.enter_context(mock.patch.object(auth, "is_admin", return_value=True))
                 stack.enter_context(mock.patch.object(auth.datastate, "compose_notice", return_value=None))
                 stack.enter_context(mock.patch.object(auth.updatecheck, "notice", return_value=None))
                 kinds = [n["kind"] for n in auth.get_host_notices(admin)["notices"]]
-            self.assertEqual("ldaps-unverified" in kinds, shown, (ca, kind))
+            self.assertEqual("ldaps-unverified" in kinds, shown, (ca, kind, mode))
 
 
 if __name__ == "__main__":

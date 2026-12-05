@@ -7,6 +7,13 @@ Update on the server: `sudo sh update.sh` or `docker compose pull && docker comp
 
 Entries starting with "Security:" or "Fixed:" are marked accordingly in the interface.
 
+## 2.13.0 – 2026-12-05
+- Security: the DC's LDAPS certificate is now checked without importing anything – like in SAMAUDIT. On the first LDAPS connection the program remembers the certificate (the issuing CA; with Samba the certificate itself) in `data/dc-zertifikate.json` and checks every sign-in against it **before the password is sent**. A certificate renewed by the same CA keeps working; another CA, another name or a certificate that is not a server certificate is refused with a clear message. Until then the notice "the DC's certificate is not checked" no longer appears. With Kerberos the certificate is remembered without sending a password; once remembered, the DC is reached via LDAPS only.
+  - **Settings → Certificate** has a new section *Trusted DC certificates*: every remembered DC with certificate, fingerprint, validity and last use, and how the connection currently works.
+  - Several DCs behind one name: each address is remembered on its own. A further DC with a self-signed certificate (Samba) waits for approval (notice on the start page, approve after comparing the fingerprint); `PIN_NEW_DC=auto` trusts it directly.
+  - Reset after a deliberate change – on the server only: `docker compose exec samonboarding python -m samonboarding.dc_pins reset` (`list`, `approve` as well).
+  - `LDAP_CA_FILE` still works and takes precedence. `LDAP_CERT_MODE=trust` switches the check off (not recommended).
+
 ## 2.12.0 – 2026-12-05
 The suggestions of code audit 2026-12, implemented.
 - Security: without `LDAP_CA_FILE`, the connection to the DC first uses Kerberos on port 389 (the DC proves its identity, the password is never sent) and only then LDAPS without certificate check. If Kerberos fails later (e.g. clock difference, port 88 blocked), LDAPS keeps working – but never NTLM once Kerberos has worked. As long as LDAPS is used unchecked, administrators see a notice on the start page with the remedy (`LDAP_CA_FILE`). Kerberos refusals "account locked or disabled" and "password expired" show their specific message.

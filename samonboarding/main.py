@@ -36,6 +36,9 @@ from .routers import (
     usermgmt,
 )
 from .routers import (
+    dc_pins as dc_pins_router,
+)
+from .routers import (
     references as references_router,
 )
 from .routers import (
@@ -305,6 +308,7 @@ for _module in (
     privacy_info,
     reports_router,
     certificate,
+    dc_pins_router,
     manual,
     news,
     pwdreset,

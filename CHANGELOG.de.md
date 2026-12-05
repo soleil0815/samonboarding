@@ -7,6 +7,13 @@ Update auf dem Server: `sudo sh update.sh` oder `docker compose pull && docker c
 
 Einträge, die mit „Sicherheit:“ oder „Behoben:“ beginnen, werden in der Oberfläche entsprechend markiert.
 
+## 2.13.0 – 2026-12-05
+- Sicherheit: Das LDAPS-Zertifikat des DC wird jetzt geprüft, ohne dass etwas importiert werden muss – wie in SAMAUDIT. Bei der ersten LDAPS-Verbindung merkt sich das Programm das Zertifikat (die ausstellende CA, bei Samba das Zertifikat selbst) in `data/dc-zertifikate.json` und prüft danach jede Anmeldung dagegen, **bevor das Passwort gesendet wird**. Ein von derselben CA erneuertes Zertifikat gilt weiter; eine andere CA, ein anderer Name oder ein Zertifikat, das kein Serverzertifikat ist, wird mit einer klaren Meldung abgelehnt. Der Hinweis „Das Zertifikat des Domain Controllers wird nicht geprüft“ entfällt damit. Mit Kerberos wird das Zertifikat gemerkt, ohne ein Passwort zu senden; danach wird der DC nur noch per LDAPS erreicht.
+  - **Einstellungen → Zertifikat** hat einen neuen Bereich *Vertrauenswürdige DC-Zertifikate*: jeder gemerkte DC mit Zertifikat, Fingerabdruck, Gültigkeit und letzter Nutzung, dazu, wie die Verbindung gerade läuft.
+  - Mehrere DCs hinter einem Namen: Jede Adresse wird einzeln gemerkt. Ein weiterer DC mit selbst ausgestelltem Zertifikat (Samba) wartet auf Freigabe (Hinweis auf der Startseite, Freigabe nach Vergleich des Fingerabdrucks); `PIN_NEW_DC=auto` vertraut ihm direkt.
+  - Zurücksetzen nach einem gewollten Wechsel – nur auf dem Server: `docker compose exec samonboarding python -m samonboarding.dc_pins reset` (dazu `list` und `approve`).
+  - `LDAP_CA_FILE` geht weiterhin und hat Vorrang. `LDAP_CERT_MODE=trust` schaltet die Prüfung ab (nicht empfohlen).
+
 ## 2.12.0 – 2026-12-05
 Die Vorschläge aus dem Code-Audit 2026-12, umgesetzt.
 - Sicherheit: Ohne `LDAP_CA_FILE` verbindet sich das Programm zuerst per Kerberos über Port 389 (der DC weist sich aus, das Passwort wird nie geschickt) und erst danach per LDAPS ohne Zertifikatsprüfung. Scheitert Kerberos später (z. B. Uhrzeit-Abweichung, Port 88 gesperrt), funktioniert LDAPS weiter – NTLM aber nie, sobald Kerberos funktioniert hat. Solange LDAPS ungeprüft genutzt wird, sehen Administratoren auf der Startseite einen Hinweis mit der Abhilfe (`LDAP_CA_FILE`). Die Kerberos-Ablehnungen „Konto gesperrt oder deaktiviert“ und „Passwort abgelaufen“ zeigen ihre eigene Meldung.

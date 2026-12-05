@@ -286,14 +286,19 @@ class StickyLdapsTests(unittest.TestCase):
 
     def test_no_referrals_are_followed(self):
         made = []
-        with (
-            mock.patch.object(ldap_client.ldap3, "Server"),
-            mock.patch.object(
-                ldap_client.ldap3, "Connection", side_effect=lambda *a, **kw: made.append(kw) or mock.Mock()
-            ),
-        ):
-            ldap_client._open("192.0.2.10", "admin@firma.local", "x", "ldaps")
-        self.assertIs(made[0]["auto_referrals"], False)
+        for pin in (False, True):  # also with the certificate check before the bind (2.13.0)
+            made.clear()
+            with (
+                mock.patch.object(ldap_client.ldap3, "Server"),
+                mock.patch.object(
+                    ldap_client.ldap3, "Connection", side_effect=lambda *a, **kw: made.append(kw) or mock.Mock()
+                ),
+                mock.patch.object(ldap_client, "pinning", return_value=pin),
+                mock.patch.object(ldap_client, "_check_pin"),
+            ):
+                ldap_client._open("192.0.2.10", "admin@firma.local", "x", "ldaps")
+            self.assertIs(made[0]["auto_referrals"], False)
+            self.assertIs(made[0]["auto_bind"], not pin)  # with the check: bind only after it
 
 
 class RealNtlmTests(unittest.TestCase):

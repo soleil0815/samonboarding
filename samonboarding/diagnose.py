@@ -145,6 +145,8 @@ ENV_RULES = {
     "CUSTOM_OPERATOR_GROUP": "text",
     "DATA_DIR": "set",
     "LDAP_CA_FILE": "set",
+    "LDAP_CERT_MODE": "show",
+    "PIN_NEW_DC": "show",
     "LDAP_ALLOW_PLAIN": "show",
     "LDAP_SASL_ENCRYPTION": "show",
     "LDAP_KERBEROS": "show",
@@ -189,6 +191,7 @@ ROUTER_SECTIONS = {
     "templates": ["templates"],
     "onboarding": ["templates", "einstellungen", "aenderungen"],
     "ui": ["programm", "datenordner"],
+    "dc_pins": ["verzeichnis", "aenderungen"],
     "diagnose": ["programm"],
 }
 
@@ -204,6 +207,7 @@ KNOWN_DATA_FILES = {
     datastate.PENDING_NAME,
     datastate.BACKUP_DIR_NAME,
     "verweise.json",
+    "dc-zertifikate.json",  # pinned DC certificates (dc_pins.py)
     "tls",
     "diagnose",
 }
@@ -537,10 +541,21 @@ def section_verzeichnis(anon, ctx):
         "version": info.get("version") or None,
         "dc": anon.host(info.get("host")) if info.get("host") else None,
         "ldapsZertifikatGeprueft": bool(config.LDAP_CA_FILE),
+        # pinned DC certificates (dc_pins): counts and mode only - names stay out of the package
+        "dcZertifikate": _dc_pin_summary(),
         "unverschluesseltErlaubt": config.LDAP_ALLOW_PLAIN,
         "verschluesseltOhneZertifikat": config.LDAP_SASL_ENCRYPTION and not config.LDAP_CA_FILE,
         "hinweis": None if info.get("type") != "unknown" else "noch nicht erkannt (erst nach einer Anmeldung)",
     }
+
+
+def _dc_pin_summary():
+    from . import dc_pins
+
+    try:
+        return dc_pins.summary()
+    except Exception as e:
+        return {"fehler": type(e).__name__}
 
 
 def _configured_ous():
@@ -793,6 +808,13 @@ def hints(data):
     if isinstance(h.get("tageGueltig"), int) and h["tageGueltig"] < 30:
         out.append(f"HTTPS-Zertifikat läuft in {h['tageGueltig']} Tagen ab.")
     v = data.get("verzeichnis", {})
+    pins = v.get("dcZertifikate") or {}
+    if pins.get("mode") == "trust":
+        out.append("Das Zertifikat des DC wird nicht geprüft (LDAP_CERT_MODE=trust) - besser auto oder LDAP_CA_FILE.")
+    if pins.get("pending"):
+        out.append(
+            f"{pins['pending']} weiterer DC wartet auf Freigabe seines Zertifikats (Einstellungen → Zertifikat)."
+        )
     if v.get("unverschluesseltErlaubt"):
         out.append("Unverschlüsseltes LDAP ist erlaubt (LDAP_ALLOW_PLAIN).")
     c = data.get("verbindung", {})
