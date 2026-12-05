@@ -7,6 +7,7 @@ import copy
 import json
 import logging
 import os
+import sqlite3
 import threading
 import time
 
@@ -58,3 +59,39 @@ def restrict(path):
     """Set permissions to 0600 (best effort, e.g. for existing files from older versions)."""
     with contextlib.suppress(OSError):
         os.chmod(path, 0o600)
+
+
+SQLITE_COMPANIONS = ("-journal", "-wal", "-shm")
+
+
+def set_aside_corrupt_sqlite(path):
+    """Checks a SQLite database (PRAGMA quick_check). A damaged one ("file is not a database", "malformed") is renamed
+    to <name>.corrupt-<time> (with its journal files) so the program can start with a new, empty one instead of
+    failing on every write. Returns the new name of the damaged file, or None if the file is fine or missing.
+    A database that is only locked or not readable right now is left alone."""
+    if not os.path.isfile(path):
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=rw", uri=True, timeout=10)
+    except sqlite3.Error:
+        return None
+    try:
+        rows = conn.execute("PRAGMA quick_check").fetchall()
+        damaged = [str(r[0]) for r in rows] != ["ok"]
+    except sqlite3.OperationalError:  # locked, no rights, I/O: not proof of damage
+        damaged = False
+    except sqlite3.DatabaseError:  # "file is not a database", "database disk image is malformed"
+        damaged = True
+    finally:
+        conn.close()
+    if not damaged:
+        return None
+    stamp = int(time.time())
+    target = f"{path}.corrupt-{stamp}"
+    os.replace(path, target)
+    for suffix in SQLITE_COMPANIONS:
+        # a journal of the damaged file must never be applied to the new one
+        with contextlib.suppress(FileNotFoundError):
+            os.replace(path + suffix, f"{path}{suffix}.corrupt-{stamp}")
+    restrict(target)
+    return target

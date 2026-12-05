@@ -55,6 +55,7 @@ RULES = ("show", "domain", "host", "mail", "dn", "unc", "text", "dns", "uncs", "
 _LOCATION = {"enabled": "show", "roots": "uncs", "useAdAttr": "show", "suffixes": "show", "takeOwnership": "show"}
 
 CONFIG_RULES = {
+    # "backend" (AD_BACKEND) had no effect and was removed; older config.json files may still contain it
     "config.json": {"domain": "domain", "dc_ip": "host", "backend": "show"},
     "smtp_config.json": {
         "enabled": "show",
@@ -116,7 +117,7 @@ TEMPLATE_RULES = {
             "description",
             "office",
             "telephone",
-            "mail",
+            "mail",  # no longer saved (never used); older templates.json files may still contain it
             "website",
             "street",
             "pobox",
@@ -141,7 +142,6 @@ TEMPLATE_RULES = {
 ENV_RULES = {
     "AD_DOMAIN": "domain",
     "AD_DC_IP": "host",
-    "AD_BACKEND": "show",
     "CUSTOM_OPERATOR_GROUP": "text",
     "DATA_DIR": "set",
     "LDAP_CA_FILE": "set",
@@ -198,6 +198,7 @@ KNOWN_DATA_FILES = {
     "templates.json",
     "reports.db",
     "offboarding.db",
+    "loeschauftraege.json",  # running deletion jobs (removed when they finish, see routers/deletion.py)
     "audit.log",
     datastate.STATE_NAME,
     datastate.PENDING_NAME,
@@ -766,6 +767,26 @@ def hints(data):
     d = data.get("datenordner", {})
     if d.get("wechselNichtAbgeschlossen"):
         out.append("Ein Versionswechsel wurde nicht abgeschlossen (Migration abgebrochen).")
+    corrupt = sorted(f["name"] for f in d.get("dateien") or [] if ".corrupt-" in str(f.get("name") or ""))
+    if corrupt:
+        out.append(
+            "Beschädigte Dateien wurden beiseitegelegt und durch neue ersetzt: "
+            + ", ".join(corrupt)
+            + ". Ältere Einträge stehen nur noch darin und in den Sicherungen (data/backups); die Aufbewahrungsfristen "
+            "entfernen sie später."
+        )
+    broken_db = {
+        "protokoll": "reports.db",
+        "aenderungen": "reports.db",
+        "wiederherstellung": "offboarding.db",
+    }
+    unreadable = sorted({db for key, db in broken_db.items() if (data.get(key) or {}).get("fehler")})
+    for db in unreadable:
+        out.append(
+            f"Die Datenbank {db} ist nicht lesbar. Ein Neustart des Containers prüft sie und legt eine beschädigte "
+            "Datei beiseite (neue, leere Datenbank); die alten Einträge lassen sich mit einer Sicherung "
+            "zurückholen (sh update.sh --restore data/backups/…)."
+        )
     if isinstance(d.get("freiGB"), (int, float)) and d["freiGB"] < 1:
         out.append(f"Wenig Platz im Datenordner: {d['freiGB']} GB frei.")
     h = data.get("https", {})

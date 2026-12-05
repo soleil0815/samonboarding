@@ -22,7 +22,7 @@ const api = f({getElementById: el, querySelector: () => null, querySelectorAll: 
   release(); await first;
   await api.guarded('x', async () => { runs++; });
   console.assert(runs === 2 && !api.busyActions.has('x'), 'danach wieder moeglich');
-  for (const [name, fn] of Object.entries(api.src)) console.assert(/guarded\('/.test(String(fn)), name + ' ist geschuetzt');
+  for (const [name, fn] of Object.entries(api.src)) console.assert(/(guarded|busyRun)\('/.test(String(fn)), name + ' ist geschuetzt');  // busyRun: guarded plus busy button
   // Groups: click A (slow), then B - in the end B with B's groups must be in the window
   const a = api.openUserGroupsModal('CN=A', 'a');
   await api.openUserGroupsModal('CN=B', 'b');

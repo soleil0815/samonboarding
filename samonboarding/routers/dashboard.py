@@ -8,8 +8,10 @@ of accounts. Always live (never cached), with the signed-in user's own AD accoun
 released for the respective area. Nothing is stored or logged; the browser receives only numbers.
 """
 
+import calendar
 import logging
 import time
+from typing import Any
 
 from fastapi import APIRouter, Depends
 from ldap3.core.exceptions import LDAPException
@@ -21,7 +23,15 @@ from ..config import (
     default_offboarding_config,
     default_pwdreset_config,
 )
-from ..ldap_client import FILETIME_EPOCH_OFFSET, ad_session, ldap_search, row_filetime, row_is_locked
+from ..ldap_client import (
+    FILETIME_EPOCH_OFFSET,
+    LOCKOUT_COMPUTED,
+    ad_session,
+    ldap_search,
+    row_filetime,
+    row_is_locked,
+    row_uac,
+)
 from ..permissions import is_admin
 from ..protection import mark_protected
 from ..sessions import get_current_user
@@ -57,6 +67,40 @@ def inactive_filter(now):
     )
 
 
+def _one(value) -> Any:
+    return value[0] if isinstance(value, (list, tuple)) and value else value
+
+
+def _created_seconds(row):
+    """whenCreated (GeneralizedTime, e.g. 20261123120000.0Z, or a datetime) as Unix time, None if unreadable."""
+    value = _one(row.get("whenCreated"))
+    if hasattr(value, "timestamp"):
+        return value.timestamp()
+    digits = str(value or "")[:14]
+    if len(digits) != 14 or not digits.isdigit():
+        return None
+    try:
+        return calendar.timegm(time.strptime(digits, "%Y%m%d%H%M%S"))
+    except ValueError:
+        return None
+
+
+def counts_as_inactive(row, now):
+    """The rule of inactive_filter() for an account that was already read (offboarding list): enabled, created more
+    than INACTIVE_DAYS ago and no logon within them (never logged on counts too)."""
+    cutoff = now - INACTIVE_DAYS * 86400
+    created = _created_seconds(row)
+    if row_uac(row) & 2 or created is None or created > cutoff:
+        return False
+    try:
+        last = int(_one(row.get("lastLogonTimestamp")))
+    except (TypeError, ValueError):
+        return True  # never logged on
+    return last <= filetime(cutoff)
+
+
+# Pre-filter only: lockoutTime stays set after the lockout duration has passed (until the next logon or an unlock),
+# so row_is_locked() decides with msDS-User-Account-Control-Computed (which cannot be used in a filter)
 LOCKED_FILTER = f"(&{USER_FILTER}(lockoutTime>=1))"
 DISABLED_FILTER = f"(&{USER_FILTER}{DISABLED})"
 
@@ -125,7 +169,7 @@ def get_dashboard(user: dict = Depends(get_current_user)):
         def locked():
             if not pwd_ous:
                 return {"warning": "Keine Quell-OUs für Passwort-Reset konfiguriert."}
-            rows = search_ous(conn, pwd_ous, LOCKED_FILTER, ["lockoutTime"])
+            rows = search_ous(conn, pwd_ous, LOCKED_FILTER, ["lockoutTime", LOCKOUT_COMPUTED])
             return {"count": sum(1 for r in rows if row_is_locked(r))}
 
         def deletable(cfg):

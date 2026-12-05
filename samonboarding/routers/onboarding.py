@@ -4,6 +4,8 @@
 
 import logging
 import re
+import threading
+import time
 
 import ldap3
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
@@ -90,6 +92,17 @@ def make_backend(user):
     return open_backend(user)
 
 
+HOME_REASONS = {
+    "exists": "Der Ordner existiert bereits.",
+    "denied": "Zugriff verweigert.",
+    "locked": "Der Ordner ist gesperrt.",
+    "auth": "Anmeldung am Dateiserver fehlgeschlagen.",
+    "unreachable": "Dateiserver nicht erreichbar.",
+    "notfound": "Die Freigabe oder der übergeordnete Ordner existiert nicht.",
+    "other": "Ursache im Programmprotokoll unter „Berichte“.",
+}
+
+
 def create_home(user, home_dir, sid, warnings):
     """Creates the home folder. Errors are only warnings: the account already exists and is kept."""
     backend = None
@@ -97,7 +110,10 @@ def create_home(user, home_dir, sid, warnings):
         backend = make_backend(user)
         outcome = create_home_folder(backend, home_dir, sid)
     except FsError as e:
-        warnings.append(f"Basisordner {home_dir} konnte nicht angelegt werden: {e.message}")
+        # a fixed text per kind for the browser; the server's own wording goes to the program log
+        log.warning("Basisordner %s nicht angelegt: %s", home_dir, e)
+        reason = HOME_REASONS.get(e.kind, HOME_REASONS["other"])
+        warnings.append(f"Basisordner {home_dir} konnte nicht angelegt werden: {reason}")
         return "failed"
     finally:
         if backend:
@@ -123,8 +139,10 @@ def create_mailbox(user, user_dn, warnings):
     try:
         enable_mailbox(cfg, user, user_dn, directory_info().get("host", ""))
     except ExchangeError as e:
+        # the details go to the program log (Reports), the answer to the browser carries no error text
+        log.warning("Postfach fuer %s nicht angelegt: %s", user_dn, e)
         warnings.append(
-            f"Postfach konnte nicht angelegt werden: {e} "
+            "Postfach konnte nicht angelegt werden (Ursache im Programmprotokoll unter „Berichte“). "
             "Das Konto wurde angelegt, das Postfach bitte in Exchange nachholen."
         )
         return "failed"
@@ -178,8 +196,101 @@ def _finish_new_account(conn, user_dn, tmpl, home_dir, warnings, result):
             warnings.append(f"Gruppe '{rdn_label(group_dn)}' konnte nicht zugewiesen werden: {ldap_error_text(conn)}")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Repeated requests (code logic 2026-12): if the answer is lost (connection drop, proxy timeout) and the form is sent
+# again, a second account (TIM.TEST2) would be created. The page sends a random key per form fill; the result is kept
+# here in memory for REQUEST_KEY_SECONDS per (user, key) and given again instead of creating another account. The
+# one-time password only goes back to the same session. Without a key, every request creates an account (as before).
+# ---------------------------------------------------------------------------------------------------------------------
+REQUEST_KEY_SECONDS = 15 * 60
+_REQUEST_KEY_RE = re.compile(r"[A-Za-z0-9_-]{8,100}")
+_requests: dict = {}
+_requests_lock = threading.Lock()
+
+
+def _request_slot(user, key, fingerprint):
+    """Reserve the key. Returns (slot, None) for a new request or (None, response) for a finished one; raises 409
+    while the first request is still running or if the key was used for other form data."""
+    now = time.time()
+    slot = (str(user.get("username") or "").lower(), key)
+    with _requests_lock:
+        for k in [k for k, v in _requests.items() if v["expires"] <= now]:
+            del _requests[k]
+        known = _requests.get(slot)
+        if known is None:
+            _requests[slot] = {"state": "running", "fingerprint": fingerprint, "expires": now + REQUEST_KEY_SECONDS}
+            return slot, None
+    if known["state"] == "running":
+        raise HTTPException(status_code=409, detail="Dieses Konto wird gerade angelegt - bitte kurz warten.")
+    if known["state"] == "left":
+        raise HTTPException(status_code=409, detail=LEFT_BEHIND)
+    if known["fingerprint"] != fingerprint:
+        raise HTTPException(
+            status_code=409,
+            detail="Mit diesem Formular wurde bereits ein Konto angelegt. Bitte das Formular zurücksetzen, um ein "
+            "weiteres Konto anzulegen.",
+        )
+    warnings = ["Das Konto wurde bereits angelegt - das ist das Ergebnis des ersten Versuchs."]
+    response: dict = dict(known["response"], repeated=True)
+    if known["sid"] != user.get("sid"):
+        response["generatedPassword"] = ""  # the one-time password never goes to another session
+        warnings.append("Das Kennwort wird nur in der Sitzung angezeigt, in der das Konto angelegt wurde.")
+    response["warnings"] = warnings + list(known["response"]["warnings"])
+    return None, response
+
+
+def _request_done(slot, user, response):
+    with _requests_lock:
+        if slot in _requests:
+            _requests[slot].update(
+                state="done", response=response, sid=user.get("sid"), expires=time.time() + REQUEST_KEY_SECONDS
+            )
+
+
+LEFT_BEHIND = (
+    "Beim ersten Versuch wurde das Konto womöglich schon angelegt. Bitte in der Benutzerverwaltung prüfen und erst "
+    "danach das Formular zurücksetzen und erneut senden."
+)
+
+
+def _request_failed(slot, account_left):
+    """Nothing was created (or the half-created account was removed): the same form may be sent again. If an
+    account may be left in AD (rollback failed, error after creating it), a retry would create NAME2 - refused."""
+    with _requests_lock:
+        if account_left and slot in _requests:
+            _requests[slot].update(state="left", expires=time.time() + REQUEST_KEY_SECONDS)
+        else:
+            _requests.pop(slot, None)
+
+
 @router.post("/api/onboard")
 def execute_onboard(data: OnboardModel, background: BackgroundTasks, user: dict = Depends(get_current_user)):
+    key = str(getattr(data, "requestKey", "") or "").strip()
+    if not key:
+        return _create_account(data, background, user)
+    if not _REQUEST_KEY_RE.fullmatch(key):
+        raise HTTPException(status_code=400, detail="Ungültiger Anfrage-Schlüssel.")
+    fingerprint = (
+        data.templateId,
+        data.firstName.strip(),
+        data.lastName.strip(),
+        data.customMail.strip().lower(),
+    )
+    slot, response = _request_slot(user, key, fingerprint)
+    if response is not None:
+        return response
+    state = {"created": False}
+    try:
+        response = _create_account(data, background, user, state)
+    except BaseException:
+        _request_failed(slot, state["created"])
+        raise
+    _request_done(slot, user, response)
+    return response
+
+
+def _create_account(data, background, user, state=None):
+    state = state if state is not None else {}
     first_name, last_name, custom_mail = data.firstName.strip(), data.lastName.strip(), data.customMail.strip()
     if not first_name or not last_name:
         raise HTTPException(status_code=400, detail="Vorname und Nachname sind Pflichtfelder.")
@@ -308,6 +419,7 @@ def execute_onboard(data: OnboardModel, background: BackgroundTasks, user: dict 
                         )
 
             ensure(conn, conn.add(user_dn, attributes=attributes), "Benutzer anlegen")
+            state["created"] = True  # from here on, the account exists in AD
 
             result = {}
             try:
@@ -329,7 +441,9 @@ def execute_onboard(data: OnboardModel, background: BackgroundTasks, user: dict 
                 # connection (then via a new connection). Code audit 2026-11b: this covers every step up to the
                 # group memberships, so a lost connection never leaves an enabled account with a password nobody
                 # knows, without "change at next logon" and with only some of its groups.
-                if not _rollback_new_account(conn, user, user_dn):
+                if _rollback_new_account(conn, user, user_dn):
+                    state["created"] = False
+                else:
                     log.error("Rollback fehlgeschlagen, Konto %s muss manuell entfernt werden", user_dn)
                 detail = e.detail if isinstance(e, AdError) else str(e)
                 raise AdError(f"Benutzer wurde nicht angelegt. {detail}") from e

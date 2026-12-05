@@ -1,6 +1,6 @@
 # Base of the build - exact versions with digest. Renewed by scripts/pins.py (weekly on GitHub), but only
 # within the base: Python 3.13, Node 24, Debian 13 "trixie". Raising the base is a deliberate, manual change.
 # DEBIAN_SNAPSHOT: Debian packages from snapshot.debian.org as of this time (same time = same packages).
-PYTHON_IMAGE=python:3.13.18-slim-trixie@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
-NODE_IMAGE=node:24.22.3-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
-DEBIAN_SNAPSHOT=20261125T180000Z
+PYTHON_IMAGE=python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+NODE_IMAGE=node:24.23.0-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143
+DEBIAN_SNAPSHOT=20261205T060000Z

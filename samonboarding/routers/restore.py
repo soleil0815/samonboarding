@@ -112,7 +112,10 @@ def build_plan(conn, rec, off_cfg, target_ou=None, admin=True, group_scope=None)
     """What the restore would do. Changes nothing. `group_scope` (operators): groups outside it are skipped."""
     sources = [o for o in off_cfg.get("sourceOus", []) if o]
     entry = locate_account(conn, rec)
-    target = reject_special_dn(target_ou) if target_ou else rec["original_ou"].strip()
+    partial = rec.get("partial") or {}
+    # partially restored: the account is already back where the operator put it - stay there unless chosen otherwise
+    default_target = (entry and partial and parent_dn(entry.dn)) or rec["original_ou"].strip()
+    target = reject_special_dn(target_ou) if target_ou else default_target
     blockers, notes = [], []
 
     ou_entry = get_object(conn, target, ["ou"], flt=CONTAINER_FILTER) if target else None
@@ -125,13 +128,23 @@ def build_plan(conn, rec, off_cfg, target_ou=None, admin=True, group_scope=None)
             "Das Konto stammt aus einer OU, die nicht mehr zu den Quell-OUs des Offboardings gehört. "
             "Nur Administratoren können es wiederherstellen."
         )
+    in_target_ou = bool(entry) and bool(off_cfg.get("targetOu")) and dn_in_any(entry.dn, [off_cfg["targetOu"]])
+    enabled_now = bool(entry) and not (row_uac(entry) & 2)
+    # Already active again and no longer in the OU of offboarded accounts: someone brought it back by hand (or an old
+    # data backup was restored) - the entry is stale, its groups may no longer be wanted
+    stale = bool(entry) and enabled_now and not in_target_ou and not partial
     if not entry:
         blockers.append("Das Konto wurde im AD nicht gefunden (gelöscht?). Es kann nicht wiederhergestellt werden.")
-    elif (
-        not admin
-        and not (off_cfg.get("targetOu") and dn_in_any(entry.dn, [off_cfg["targetOu"]]))
-        and not dn_in_any(entry.dn, sources)
-    ):
+    elif partial and not admin:
+        blockers.append(
+            "Das Konto wurde bereits wiederhergestellt. Die restlichen Gruppen kann nur ein Administrator zuweisen."
+        )
+    elif stale and not admin:
+        blockers.append(
+            "Das Konto ist bereits wieder aktiv und liegt nicht mehr in der OU der offgeboardeten Konten - der "
+            "Eintrag ist veraltet. Nur Administratoren können ihn wiederherstellen oder verwerfen."
+        )
+    elif not admin and not in_target_ou and not dn_in_any(entry.dn, sources):
         # Operators: only from the OU of offboarded accounts (or an aborted attempt that already moved the account back
         # into a source OU). If it is somewhere else, an administrator moved it there (e.g. for deletion) - do not
         # override that. The same applies when no target OU is configured.
@@ -159,11 +172,25 @@ def build_plan(conn, rec, off_cfg, target_ou=None, admin=True, group_scope=None)
     if outside:
         notes.append("Nicht in einer freigegebenen Gruppen-OU, nur Administratoren: " + ", ".join(outside))
 
-    enabled_now = bool(entry) and not (row_uac(entry) & 2)
-    if entry and enabled_now:
+    if partial:
+        notes.append(
+            "Teilweise wiederhergestellt: Das Konto ist schon zurück, es fehlen nur noch Gruppen, "
+            "die ein Administrator zuweisen muss."
+        )
+    elif stale:
+        notes.append(
+            "Achtung: Das Konto ist bereits wieder aktiv und liegt nicht mehr in der OU der offgeboardeten Konten - "
+            "der Eintrag ist vermutlich veraltet. Bitte prüfen, ob die alten Gruppen noch gewünscht sind."
+        )
+    elif entry and enabled_now:
         notes.append("Das Konto ist bereits wieder aktiv.")
     gone = rec.get("folders_deleted") or {}
-    if gone.get("paths"):
+    if gone.get("paths") and gone.get("interrupted"):
+        notes.append(
+            "Achtung: Ein Löschvorgang für dieses Konto wurde unterbrochen - diese Ordner wurden möglicherweise "
+            "schon (teilweise) gelöscht: " + ", ".join(gone["paths"])
+        )
+    elif gone.get("paths"):
         notes.append(
             "Achtung: Ein Löschversuch hat bereits Ordner dieses Kontos gelöscht - sie kommen nicht zurück: "
             + ", ".join(gone["paths"])
@@ -182,6 +209,7 @@ def build_plan(conn, rec, off_cfg, target_ou=None, admin=True, group_scope=None)
         "move": bool(entry) and dn_norm(parent_dn(entry.dn)) != dn_norm(target),
         "enable": bool(entry) and rec["was_enabled"] and not enabled_now,
         "groups": groups,
+        "partial": partial or None,
         "ouOptions": sources,
         "blockers": blockers,
         "notes": notes,
@@ -212,6 +240,8 @@ def list_records(user: dict = Depends(get_current_user)):
                 "offboardedAt": rec["offboarded_at"],
                 "offboardedBy": rec["offboarded_by"],
                 "wasEnabled": rec["was_enabled"],
+                # an operator restored it, only groups for an administrator are left (state stays "open")
+                "partial": rec.get("partial"),
             }
         )
     return {"status": "success", "records": out, "retentionDays": OFFBOARD_RETENTION_DAYS}
@@ -271,7 +301,8 @@ def restore_account(
     if not offboard_store.claim(record_id):
         raise HTTPException(status_code=409, detail="Dieses Konto wird gerade schon wiederhergestellt.")
     off_cfg = load_json(OFFBOARDING_CONFIG_FILE, default_offboarding_config)
-    done = False
+    done = partial = False
+    admin_only, dn, plan = [], "", {}
     try:
         with audited(user, "offboarding-restore", rec["current_dn"], sam=rec["sam"]) as info:
             warnings = []
@@ -298,13 +329,17 @@ def restore_account(
                         log.warning("Neuer Ort von %s nicht gespeichert: %s", dn, e)
 
                 # 2. groups
-                added, failed = [], []
-                for g in plan["groups"]:
-                    if g["status"] in ("missing", "outside"):
-                        continue  # "outside" is listed in the notes
+                added, failed, admin_only = [], [], []
+                for saved, g in zip(rec["groups"], plan["groups"], strict=True):
+                    if g["status"] == "outside":
+                        admin_only.append(dict(saved, dn=g["dn"]))  # listed in the notes
+                        continue
+                    if g["status"] == "missing":
+                        continue
                     special = "" if is_admin(user) else privileged_group(conn, g["dn"])
                     if special:
                         failed.append(f"{g['name']} (privilegierte Gruppe - nur Administratoren)")
+                        admin_only.append(dict(saved, dn=g["dn"]))
                         continue
                     ok = conn.modify(g["dn"], {"member": [(ldap3.MODIFY_ADD, [dn])]})
                     if member_change_ok(conn, ok):
@@ -325,10 +360,21 @@ def restore_account(
                         "Konto aktivieren",
                     )
             skipped = [g["name"] for g in plan["groups"] if g["status"] == "outside"]
-            info.update(dn=dn, groupsAdded=added, groupsFailed=failed, groupsSkipped=skipped)
+            partial = bool(admin_only) and not admin
+            if partial:
+                warnings.append(
+                    "Einige Gruppen kann nur ein Administrator zuweisen - der Eintrag bleibt dafür als "
+                    "„teilweise wiederhergestellt“ offen."
+                )
+            info.update(dn=dn, groupsAdded=added, groupsFailed=failed, groupsSkipped=skipped, partial=partial)
         done = True
     finally:
-        if done:
+        if done and partial:
+            # Code logic 2026-12: keep the entry with only the groups an administrator still has to assign
+            offboard_store.mark_partial(
+                record_id, groups=admin_only, dn=dn, target_ou=plan["targetOu"], actor=actor_name(user)
+            )
+        elif done:
             offboard_store.remove(record_id)
         else:
             offboard_store.release(record_id)

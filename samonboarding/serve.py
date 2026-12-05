@@ -48,7 +48,7 @@ def main():
         sys.exit(1)
     try:
         result = datastate.prepare()
-    except datastate.DataTooNew as e:
+    except datastate.DataRefused as e:  # data from a newer version, unreadable data state, unfinished switch
         logging.getLogger(__name__).critical("%s", e)
         sys.exit(3)
     logging.getLogger(__name__).info("Datenstand: %s", result)

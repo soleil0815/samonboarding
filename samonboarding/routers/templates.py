@@ -31,7 +31,8 @@ TEMPLATE_TEXT_FIELDS = [
     "description",
     "office",
     "telephone",
-    "mail",
+    # "mail" (E-Mail (Template)) was removed: it was never used - the address comes from the onboarding form or the
+    # mailbox (mail mode of the template). Older templates.json files keep the value until the template is saved.
     "website",
     "street",
     "pobox",

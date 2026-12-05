@@ -9,12 +9,16 @@ State (JSON, path in FAKE_DOCKER_STATE):
   health     {image_id: status}         health of a container with this image (default: healthy)
   container  {id, image, ref} | null    the running service "samonboarding"
   mounts     [path, ...]                sources of mounted folders (docker inspect .Mounts)
+  stop_fails true                       "docker compose stop" leaves the container running
+  on_stop    [source, target]           copied over target during "docker compose stop" (the program swapping a
+                                        file in data/ right before it is stopped)
   calls      [[arg, ...], ...]          log of all calls
 """
 
 import json
 import os
 import re
+import shutil
 import sys
 
 STATE = os.environ["FAKE_DOCKER_STATE"]
@@ -78,8 +82,15 @@ def compose(state, args):
         state["container"] = {"id": f"cid{number}", "image": image, "ref": ref, "running": True}
         return 0
     if cmd == "stop":
-        if state["container"]:
+        if state.get("on_stop"):
+            source, target = state["on_stop"]
+            shutil.copyfile(source, target)
+        if state["container"] and not state.get("stop_fails"):
             state["container"]["running"] = False
+        return 0
+    if cmd == "start":
+        if state["container"]:
+            state["container"]["running"] = True
         return 0
     return 0
 
@@ -87,7 +98,9 @@ def compose(state, args):
 def inspect(state, fmt, target):
     c = state["container"]
     if c and target == c["id"]:
-        if ".State.Health" in fmt:
+        if ".State.Running" in fmt:
+            print("true" if c.get("running", True) else "false")
+        elif ".State.Health" in fmt:
             print(state["health"].get(c["image"], "healthy"))
         elif ".RestartCount" in fmt:
             print(state.get("restarts", {}).get(c["image"], 0))

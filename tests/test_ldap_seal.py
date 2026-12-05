@@ -167,7 +167,7 @@ class AttemptOrderTests(unittest.TestCase):
         sealed = mock.Mock(sob_transport="ldap-sealed-ntlm")
         calls = []
 
-        def fake_open(dc, user, password, kind):
+        def fake_open(dc, user, password, kind, kerberos=None):
             calls.append(kind)
             if kind == "ldaps":
                 raise LDAPCommunicationError("socket ssl wrapping error: [Errno 104] Connection reset by peer")
@@ -188,7 +188,7 @@ class AttemptOrderTests(unittest.TestCase):
 
         calls = []
 
-        def fake_open(dc, user, password, kind):
+        def fake_open(dc, user, password, kind, kerberos=None):
             calls.append(kind)
             if kind == "ldaps":
                 raise LDAPCommunicationError("connection reset")
@@ -218,7 +218,7 @@ class LdapsMemoryTests(unittest.TestCase):
 
         calls = []
 
-        def fake_open(dc, user, password, kind):
+        def fake_open(dc, user, password, kind, kerberos=None):
             calls.append(kind)
             if kind == "ldaps" or not sealed_ok:
                 raise LDAPCommunicationError("connection reset")
@@ -266,7 +266,7 @@ class StickyLdapsTests(unittest.TestCase):
 
         calls, state = [], {"ldaps": True}
 
-        def fake_open(dc, user, password, kind):
+        def fake_open(dc, user, password, kind, kerberos=None):
             calls.append(kind)
             if kind == "ldaps" and not state["ldaps"]:
                 raise LDAPCommunicationError("connection reset")  # e.g. someone on the network path

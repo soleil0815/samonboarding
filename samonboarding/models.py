@@ -125,6 +125,8 @@ class OnboardModel(BaseModel):
     lastName: str
     templateId: int
     customMail: str = ""
+    # random key per form fill: a repeated request (lost answer) returns the first result instead of a second account
+    requestKey: str = ""
 
 
 def clean_ou_list(values):

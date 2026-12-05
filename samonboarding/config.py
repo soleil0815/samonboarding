@@ -65,6 +65,8 @@ AUDIT_LOG_FILE = str(DATA_DIR / "audit.log")
 REPORTS_DB_FILE = str(DATA_DIR / "reports.db")
 # Remembers OU, groups and account status during offboarding so that an account can be restored
 OFFBOARD_DB_FILE = str(DATA_DIR / "offboarding.db")
+# Deletion jobs that are running (account, planned folders): a restart in the middle is noticed at the next start
+DELETION_JOBS_FILE = str(DATA_DIR / "loeschauftraege.json")
 
 # Retention periods in days (GDPR, storage limitation). 0 = unlimited
 AUDIT_RETENTION_DAYS = max(0, _env_int("AUDIT_RETENTION_DAYS", 365))
@@ -98,12 +100,11 @@ LOGIN_MAX_ATTEMPTS = max(1, _env_int("LOGIN_MAX_ATTEMPTS", 5))
 
 LOGIN_LOCK_SECONDS = max(1, _env_int("LOGIN_LOCK_MINUTES", 5)) * 60
 
-VERSION = "2.11.2"
+VERSION = "2.12.0"
 
 default_config = {
     "domain": os.environ.get("AD_DOMAIN", "").strip() or "firma.local",
     "dc_ip": os.environ.get("AD_DC_IP", "").strip() or "10.0.10.5",
-    "backend": os.environ.get("AD_BACKEND", "auto"),  # only a hint now: Samba/Windows is detected automatically
 }
 
 default_smtp_config = {

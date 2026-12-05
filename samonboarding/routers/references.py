@@ -36,8 +36,10 @@ def get_references(user: dict = Depends(get_current_user), frisch: bool = False)
 def repair_references(user: dict = Depends(get_current_user)):
     require_admin(user, "Nur Administratoren dürfen Verweise anpassen.")
     with ad_session(user) as conn:
-        fixed = references.repair(conn, _base())
-    if fixed:
+        result = references.repair(conn, _base())
+    fixed = [f for f in result if f["kind"] != "skipped"]
+    skipped = [f for f in result if f.get("skipped")]
+    if fixed or skipped:
         changes = [f"{f['dn']} -> {f['newDn'] or 'bestätigt'}" for f in fixed]
-        audit(actor_name(user), "config-references", changes=changes)
-    return {"status": "success", "fixed": fixed}
+        audit(actor_name(user), "config-references", changes=changes, skipped=[f["dn"] for f in skipped])
+    return {"status": "success", "fixed": fixed, "skipped": skipped}

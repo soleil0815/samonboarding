@@ -59,7 +59,19 @@ def _restrict_data_files():
 @asynccontextmanager
 async def _lifespan(app):
     """At startup: log to the database, import the old audit.log, apply retention periods (daily, GDPR)."""
+    try:
+        damaged = reports.check_databases()  # before the log handler: it writes into reports.db
+    except Exception as e:
+        damaged = []
+        log.error("Datenbanken konnten nicht geprueft werden: %s", e)
     reports.install_log_handler()
+    for path, moved in damaged:
+        log.critical(
+            "Datenbank %s war beschaedigt und wurde als %s beiseitegelegt - eine neue, leere Datenbank ist angelegt. "
+            "Die bisherigen Eintraege stehen nur noch in dieser Datei und in den Sicherungen unter data/backups.",
+            os.path.basename(path),
+            os.path.basename(moved),
+        )
     _restrict_data_files()
     cert = {"1": "selbstsigniert", "0": "eigenes Zertifikat"}.get(
         os.environ.get("SAMONBOARDING_TLS_SELF_SIGNED", ""), ""
@@ -88,6 +100,11 @@ async def _lifespan(app):
         offboard_store.reset_stale_claims()
     except Exception as e:
         log.warning("Wiederherstellungs-Eintraege konnten nicht geprueft werden: %s", e)
+    try:
+        # a deletion that was running when the program stopped: audit entry, note on the restore entry, notice
+        deletion.recover_interrupted_jobs()
+    except Exception as e:
+        log.warning("Unterbrochene Loeschauftraege konnten nicht geprueft werden: %s", e)
     stop = privacy.start_retention_thread()
     try:
         stop_update_check = updatecheck.start_thread()
@@ -124,9 +141,20 @@ MAX_BODY_BYTES = 6 * 1024 * 1024
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
+# What the user can do about it - the cause itself goes only to the log, never to the browser
+LDAP_ERROR_TEXT = (
+    "LDAP-Fehler. Bitte erneut versuchen. Administratoren finden die Ursache auf der Seite „Diagnose“ "
+    "oder mit „docker compose logs“ auf dem Server."
+)
+INTERNAL_ERROR_TEXT = (
+    "Interner Fehler. Bitte erneut versuchen. Administratoren finden die Ursache auf der Seite „Diagnose“ "
+    "oder mit „docker compose logs“ auf dem Server."
+)
+
+
 async def _ldap_exception_handler(request: Request, exc: Exception):  # registered only for LDAPException
     log.error("LDAP-Fehler bei %s: %s", request.url.path, exc)
-    return JSONResponse(status_code=500, content={"detail": "LDAP-Fehler. Details stehen im Protokoll."})
+    return JSONResponse(status_code=500, content={"detail": LDAP_ERROR_TEXT})
 
 
 app.add_exception_handler(LDAPException, _ldap_exception_handler)
@@ -239,7 +267,7 @@ async def _security_headers(request: Request, call_next):
         # Unexpected error: respond here so that this response also gets the security headers (otherwise
         # Starlette responds outside this layer). Details go only to the log, never to the browser.
         log.exception("Unerwarteter Fehler bei %s %s", request.method, request.url.path)
-        resp = JSONResponse(status_code=500, content={"detail": "Interner Fehler. Details stehen im Protokoll."})
+        resp = JSONResponse(status_code=500, content={"detail": INTERNAL_ERROR_TEXT})
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "same-origin")

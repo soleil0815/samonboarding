@@ -9,9 +9,15 @@ from ldap3.core.exceptions import LDAPBindError
 
 from .. import datastate, updatecheck
 from ..audit import audit
-from ..config import CONFIG_FILE, SESSION_IDLE_SECONDS, default_config
+from ..config import (
+    CONFIG_FILE,
+    OFFBOARDING_CONFIG_FILE,
+    SESSION_IDLE_SECONDS,
+    default_config,
+    default_offboarding_config,
+)
 from ..dn import base_dn
-from ..ldap_client import detect_directory, directory_info, ldap_connection
+from ..ldap_client import detect_directory, directory_info, ldap_connection, unverified_ldaps
 from ..models import LoginModel
 from ..permissions import check_user_role, is_admin
 from ..sessions import (
@@ -49,6 +55,12 @@ def get_host_notices(user: dict = Depends(get_current_user)):
     update = updatecheck.notice()
     if update:
         notices.append(dict(update, kind="update"))
+    if unverified_ldaps():
+        notices.append({"kind": "ldaps-unverified"})
+    from .offboarding import target_inside_sources  # late: avoids a circular import
+
+    if target_inside_sources(load_json(OFFBOARDING_CONFIG_FILE, default_offboarding_config)):
+        notices.append({"kind": "offboarding-target-nested"})
     return {"notices": notices}
 
 
@@ -78,15 +90,29 @@ BIND_REASONS = {
 }
 
 
+# Kerberos (sign-in on port 389) names the reason in its own words, without the AD sub-code (code audit 2026-12)
+KERBEROS_REASONS = {
+    "(konto gesperrt oder deaktiviert)": "Das Konto ist gesperrt oder deaktiviert.",
+    "(passwort abgelaufen)": BIND_REASONS["532"],
+}
+
+
 def bind_error_message(reason):
     text = reason.lower()
     for code, message in BIND_REASONS.items():
         if f"data {code}" in text:
             return message
+    for words, message in KERBEROS_REASONS.items():
+        if words in text:
+            return message
     if "invalidcredentials" in text.replace(" ", ""):
         return BIND_REASONS["52e"]
     log.warning("LDAP-Anmeldung fehlgeschlagen: %s", reason)
-    return "LDAP-Anmeldung fehlgeschlagen. Details stehen im Protokoll."
+    # not signed in yet: the Diagnose page is out of reach, the server log is not
+    return (
+        "LDAP-Anmeldung fehlgeschlagen. Bitte erneut versuchen. Hilft das nicht: Administratoren finden die Ursache "
+        "mit „docker compose logs“ auf dem Server."
+    )
 
 
 MAX_LOGIN_NAME = 256  # user principal name or DOMAIN\\user

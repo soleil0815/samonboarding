@@ -18,7 +18,9 @@ DATA=/app/data
 # It never runs as root either: give up all rights first. An empty HTTPS_PORT= in .env means the default (9500).
 if [ "${1:-}" = healthcheck ]; then
     # Proxy variables from .env (HTTPS_PROXY ...) must not apply to this local check: no proxy at all.
-    PORT="${HTTPS_PORT:-9500}"
+    # spaces, tabs and a CR (.env saved on Windows) around the value do not count - the program ignores them too
+    PORT="$(printf '%s\n' "${HTTPS_PORT:-}" | tr '\r\t' '  ' | sed 's/^ *//; s/ *$//' | head -n 1)"
+    PORT="${PORT:-9500}"
     case "$PORT" in *[!0-9]*) PORT=9500 ;; esac
     set -- python -I -c "import ssl, urllib.request as u; u.build_opener(u.ProxyHandler({}), u.HTTPSHandler(context=ssl._create_unverified_context())).open('https://localhost:$PORT/api/public-config', timeout=3)"
     if [ "$(id -u)" = 0 ]; then

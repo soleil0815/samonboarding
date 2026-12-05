@@ -51,9 +51,21 @@ def get_smtp_config(user: dict = Depends(get_current_user)):
     return safe_cfg
 
 
-@router.post("/api/smtp-config")
-def save_smtp_config(data: SmtpConfigModel, user: dict = Depends(get_current_user)):
-    require_admin(user, "Nur Administratoren dürfen SMTP-Einstellungen bearbeiten.")
+_NOT_IN_ADDRESS = set(',;<>"@') | {chr(c) for c in range(33)}
+
+
+def valid_sender(address):
+    """One address 'name@domain' (no list, no display name); without a regular expression, linear in the length."""
+    if len(address) > 254 or address.count("@") != 1:
+        return False
+    local, domain = address.split("@")
+    return bool(local and domain) and not (set(local) | set(domain)) & _NOT_IN_ADDRESS
+
+
+def _smtp_from_form(data, current_cfg, sending=False):
+    """Checks the SMTP form and returns the settings to use (saved, or for a test mail). With notifications on - and
+    always for a test mail - a server and a valid sender address are needed. An empty or masked password field
+    means the stored password, which is only ever sent to the server it was entered for."""
     if data.tlsMode not in SMTP_TLS_MODES:
         raise HTTPException(status_code=400, detail="Ungültiger TLS-Modus.")
     if not 1 <= data.port <= 65535:
@@ -62,41 +74,54 @@ def save_smtp_config(data: SmtpConfigModel, user: dict = Depends(get_current_use
     for value in (data.displayName, data.host, data.username, data.fromEmail, data.ccRecipients):
         if any(ord(ch) < 32 for ch in str(value or "")):
             raise HTTPException(status_code=400, detail="Die SMTP-Angaben dürfen keine Zeilenumbrüche enthalten.")
+    if sending or data.enabled:
+        if not data.host.strip():
+            raise HTTPException(status_code=400, detail="Bitte den SMTP-Server eintragen.")
+        if not valid_sender(data.fromEmail.strip()):
+            raise HTTPException(status_code=400, detail="Bitte eine gültige Absender-Adresse eintragen.")
 
-    with file_lock:
-        current_cfg = load_json(SMTP_CONFIG_FILE, default_smtp_config)
-        pwd = data.password
-        if pwd == SMTP_PASSWORD_MASK or not pwd:
-            pwd = current_cfg.get("password", "")
-            # The stored password is sent only to the server it was entered for. Otherwise it could be extracted
-            # by switching to a foreign server (and sending a test email).
-            changed = data.host.strip().lower() != str(
-                current_cfg.get("host", "")
-            ).strip().lower() or data.username != current_cfg.get("username", "")
-            if pwd and changed:
-                raise HTTPException(
-                    status_code=400,
-                    detail="Server oder Benutzername wurden geändert - bitte das SMTP-Passwort neu eingeben.",
-                )
-
-        save_json(
-            SMTP_CONFIG_FILE,
-            {
-                "enabled": data.enabled,
-                "displayName": data.displayName,
-                "host": data.host.strip(),
-                "port": data.port,
-                "username": data.username,
-                "password": pwd,
-                "fromEmail": data.fromEmail.strip(),
-                "ccRecipients": data.ccRecipients,
-                "tlsMode": data.tlsMode,
-                "notifyOffboarding": data.notifyOffboarding,
-                "notifyPwdReset": data.notifyPwdReset,
-                "notifyUserMgmt": data.notifyUserMgmt,
-                "notifyDeletion": data.notifyDeletion,
-            },
+    pwd = data.password
+    if pwd == SMTP_PASSWORD_MASK or not pwd:
+        pwd = current_cfg.get("password", "")
+        # The stored password is sent only to the server it was entered for. Otherwise it could be extracted
+        # by switching to a foreign server (and sending a test email).
+        # Review 2026-12: also port and encryption - switching the same host to "unencrypted" would otherwise send it
+        # in clear text
+        changed = (
+            data.host.strip().lower() != str(current_cfg.get("host", "")).strip().lower()
+            or data.username != current_cfg.get("username", "")
+            or int(data.port) != int(current_cfg.get("port") or 0)
+            or data.tlsMode != current_cfg.get("tlsMode")
         )
+        if pwd and changed:
+            raise HTTPException(
+                status_code=400,
+                detail="Server, Port, Verschlüsselung oder Benutzername wurden geändert - bitte das SMTP-Passwort neu "
+                "eingeben.",
+            )
+    return {
+        "enabled": data.enabled,
+        "displayName": data.displayName,
+        "host": data.host.strip(),
+        "port": data.port,
+        "username": data.username,
+        "password": pwd,
+        "fromEmail": data.fromEmail.strip(),
+        "ccRecipients": data.ccRecipients,
+        "tlsMode": data.tlsMode,
+        "notifyOffboarding": data.notifyOffboarding,
+        "notifyPwdReset": data.notifyPwdReset,
+        "notifyUserMgmt": data.notifyUserMgmt,
+        "notifyDeletion": data.notifyDeletion,
+    }
+
+
+@router.post("/api/smtp-config")
+def save_smtp_config(data: SmtpConfigModel, user: dict = Depends(get_current_user)):
+    require_admin(user, "Nur Administratoren dürfen SMTP-Einstellungen bearbeiten.")
+    with file_lock:
+        cfg = _smtp_from_form(data, load_json(SMTP_CONFIG_FILE, default_smtp_config))
+        save_json(SMTP_CONFIG_FILE, cfg)
     audit(actor_name(user), "config-smtp", host=data.host, enabled=data.enabled)
     return {"status": "success"}
 
@@ -218,12 +243,19 @@ def save_usermgmt_config(data: UserMgmtConfigModel, user: dict = Depends(get_cur
 
 
 @router.post("/api/smtp-test")
-def test_smtp(user: dict = Depends(get_current_user)):
+def test_smtp(user: dict = Depends(get_current_user), data: SmtpConfigModel | None = None):
+    """Test mail to the administrator. With a body: the values of the form (the button sits next to it), checked
+    like when saving; without: the saved settings."""
     require_admin(user, "Nur Administratoren dürfen SMTP-Tests durchführen.")
-    cfg = load_json(SMTP_CONFIG_FILE, default_smtp_config)
+    stored = load_json(SMTP_CONFIG_FILE, default_smtp_config)
+    cfg = stored if data is None else _smtp_from_form(data, stored, sending=True)
     recipient = user.get("email")
     if not recipient:
-        raise HTTPException(status_code=400, detail="Keine E-Mail-Adresse für den Administrator hinterlegt.")
+        raise HTTPException(
+            status_code=400,
+            detail="Keine E-Mail-Adresse für den Administrator hinterlegt. Im AD beim eigenen Konto das Attribut "
+            "„mail“ (E-Mail) eintragen und danach neu anmelden.",
+        )
 
     body_text, body_html = render_mail(
         actor_name(user),

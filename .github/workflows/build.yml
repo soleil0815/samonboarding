@@ -1,21 +1,30 @@
 # The build itself: build exactly the pinned state, test in the image, start check, Trivy - and, only if the caller
-# allows it, commit the new pins and publish. Called by image.yml in two jobs with different rights:
-#   check   (pull request, push to main): read-only token, mode "check", never publishes
-#   release (by hand or on patch day, on main): write token, mode "release" or "security-update"
-# No permissions here on purpose: a called workflow gets exactly the rights of the calling job (never more).
+# allows it, push the checked images untagged. Committing, tagging and the release page are the job "publish" in
+# image.yml (the only job with contents: write). Called by image.yml in two jobs with different rights:
+#   check   (pull request, push to main): contents: read, packages: read - mode "check", never publishes
+#   release (by hand or on patch day): contents: read, packages: write - mode "release" or "security-update"
+# Rights per job (a job of a called workflow can only get less than the calling job, never more - and asking for more
+# makes the whole workflow invalid, also in check mode where the caller only grants read): prepare, probe, plan and
+# the dry run ask for read only - they install and run packages from PyPI, npm and Debian. Only the job "image" asks
+# for nothing and so gets what the caller grants: read in check mode, packages: write in the release job, where it
+# pushes the checked image (only on main).
 #
 # Each platform is built, tested and scanned on its own hardware (amd64: ubuntu-24.04, arm64: ubuntu-24.04-arm), both
 # at the same time - no emulation (arm64 under QEMU made a run take 12-16 minutes). Order:
 #   prepare  code checks; security update: renew the pins (once, handed to every later job)
 #   probe    security update only: each platform builds without cache, pins its Debian packages and is scanned:
-#            what still has a HIGH/CRITICAL finding with an announced fix cannot be fixed in the build yet
+#            what still has a HIGH/CRITICAL finding with an announced fix cannot be fixed in the build yet. The
+#            published :latest is scanned too (baseline: an expired exception alone does not hold back an update
+#            that makes nothing worse)
 #   plan     security update: os-packages.lock from both parts, temporary exceptions in .trivyignore (from the
-#            probe scans), changes, changelog entry; then version number, publish or not, latest
+#            probe scans), changes, changelog entry; then version number, publish / pins / skip / nothing, latest.
+#            A security update for a published version is refused if the program changed since that version.
 #   image    each platform: final build without cache (with version label), Debian packages compared with
 #            os-packages.lock, tests in the image, start check, Trivy; publishing: push exactly this image untagged.
 #            Trivy stops on HIGH/CRITICAL with a fix, except: check - a finding already on main in the same version
-#            only warns (the security update there handles it); release - a new finding gets a temporary exception
-#   publish  dry run, or: commit the new pins and .trivyignore, tag BOTH checked images together, release page
+#            only warns (the security update there handles it); security update - valid temporary exceptions (set
+#            from the probe scans). A release never sets an exception: it publishes the reviewed pins as they are.
+#   dry-run  not publishing (pull request, push, other branch): release notes and pins on the run page
 name: Build
 
 on:
@@ -29,6 +38,21 @@ on:
         description: "true only for the release job on main"
         type: boolean
         required: true
+    outputs:
+      action:
+        value: ${{ jobs.plan.outputs.action }}
+      tag:
+        value: ${{ jobs.plan.outputs.tag }}
+      latest:
+        value: ${{ jobs.plan.outputs.latest }}
+      commit:
+        value: ${{ jobs.plan.outputs.commit }}
+      minor:
+        value: ${{ jobs.plan.outputs.minor }}
+      minor_latest:
+        value: ${{ jobs.plan.outputs.minor_latest }}
+      ignore_changed:
+        value: ${{ jobs.plan.outputs.ignore_changed }}
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
@@ -41,24 +65,28 @@ jobs:
     name: Code checks and pins
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # no stored git credentials; the one commit below passes the token explicitly
+          persist-credentials: false
+          fetch-depth: 2 # HEAD^1: .trivyignore before this change (the dates of automatic exceptions never change)
 
       - name: Check code (ruff, pyright), .trivyignore and interface tests
         run: |
+          # every Python package is checked against its SHA-256 hash (requirements*.txt): nothing unchecked runs here.
+          # Type check against exactly the package versions of the image (requirements.txt); gssapi and krb5 are
+          # compiled from their source (no Linux wheels) with the hashed build tools and need the Kerberos headers
+          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends libkrb5-dev
           python3 -m venv /tmp/lint
-          /tmp/lint/bin/pip install --quiet --disable-pip-version-check "ruff==$(sed -n 's/^ruff==//p' requirements-dev.txt)"
+          pip="/tmp/lint/bin/pip install --quiet --disable-pip-version-check --require-hashes --no-deps"
+          $pip -r requirements-build.txt
+          $pip --no-build-isolation --no-binary gssapi,krb5 -r requirements-dev.txt
           /tmp/lint/bin/ruff check .
           /tmp/lint/bin/ruff format --check .
-          # type check against exactly the package versions of the image (requirements.txt); gssapi and krb5 are
-          # compiled (no Linux wheels) and need the Kerberos headers
-          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -qq -y --no-install-recommends libkrb5-dev
-          /tmp/lint/bin/pip install --quiet --disable-pip-version-check --no-deps -r requirements.txt
-          /tmp/lint/bin/pip install --quiet --disable-pip-version-check "pyright==$(sed -n 's/^pyright==//p' requirements-dev.txt)"
           /tmp/lint/bin/pyright --pythonpath /tmp/lint/bin/python
-          python3 scripts/pins.py trivyignore-check
+          python3 scripts/pins.py trivyignore-check --base HEAD^1
           for f in tests/ui/*.test.js; do
             node "$f" > /tmp/ui.log 2>&1 || { cat /tmp/ui.log; echo "::error title=Interface test failed::$f"; exit 1; }
           done
@@ -82,6 +110,8 @@ jobs:
     name: Debian packages (${{ matrix.arch }})
     needs: prepare
     if: inputs.mode == 'security-update'
+    permissions:
+      contents: read
     strategy:
       fail-fast: true
       matrix:
@@ -93,14 +123,14 @@ jobs:
     env:
       ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pins
           path: .
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Install Trivy (fixed version, SHA-256 checked, no GitHub Action)
         run: sh scripts/install-trivy.sh
@@ -117,16 +147,41 @@ jobs:
           mkdir -p "$RUNNER_TEMP/os"
           grep "^$ARCH " os-packages.lock > "$RUNNER_TEMP/os/os-$ARCH.txt"
 
+      # What the published image has: if the renewed image has nothing more, an expired exception does not hold
+      # back the update (it is published, the run stays red afterwards). Pulled without login, like by any user.
+      - name: Findings in the published image (baseline)
+        run: |
+          baseline="$RUNNER_TEMP/os/baseline-$ARCH.json"
+          echo '{"scanned": false}' > "$baseline"
+          export DOCKER_CONFIG="$RUNNER_TEMP/no-login"
+          mkdir -p "$DOCKER_CONFIG"
+          if ! docker pull -q --platform "linux/$ARCH" "$IMAGE:latest" > /dev/null; then
+            echo "::warning title=Baseline::$IMAGE:latest ($ARCH) could not be pulled - an expired exception stops"
+            exit 0
+          fi
+          code=0
+          python3 scripts/pins.py scan "$IMAGE:latest" --platform "linux/$ARCH" --label "published :latest $ARCH" \
+            --report-only --findings-out "$baseline" || code=$?
+          case "$code" in
+            0 | 3) ;;
+            *) echo '{"scanned": false}' > "$baseline"; echo "::warning title=Baseline::$IMAGE:latest ($ARCH) not scanned - an expired exception stops" ;;
+          esac
+
       # With the newest packages: whatever still has a fix announced cannot be fixed in the build yet - it gets a
-      # temporary exception (plan). An exception that has expired stops here.
+      # temporary exception (plan). An expired exception stops here - unless the published image has the same findings.
       - name: Vulnerabilities that the update cannot fix yet (Trivy)
-        run: python3 scripts/pins.py scan "samonboarding:probe-$ARCH" --label "probe $ARCH" --auto-out "$RUNNER_TEMP/os/auto-$ARCH.json"
+        run: |
+          python3 scripts/pins.py scan "samonboarding:probe-$ARCH" --platform "linux/$ARCH" --label "probe $ARCH" \
+            --auto-out "$RUNNER_TEMP/os/auto-$ARCH.json" --baseline "$RUNNER_TEMP/os/baseline-$ARCH.json" \
+            --expired-out "$RUNNER_TEMP/os/expired-$ARCH.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: os-lock-${{ matrix.arch }}
           path: |
             ${{ runner.temp }}/os/os-${{ matrix.arch }}.txt
             ${{ runner.temp }}/os/auto-${{ matrix.arch }}.json
+            ${{ runner.temp }}/os/baseline-${{ matrix.arch }}.json
+            ${{ runner.temp }}/os/expired-${{ matrix.arch }}.json
           retention-days: 3
 
   plan:
@@ -136,6 +191,9 @@ jobs:
     if: ${{ !cancelled() && needs.prepare.result == 'success' && (needs.probe.result == 'success' || needs.probe.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read # only to read the published tags and the revision label of the published version
     outputs:
       action: ${{ steps.plan.outputs.action }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -145,9 +203,10 @@ jobs:
       minor_latest: ${{ steps.plan.outputs.minor_latest }}
       ignore_changed: ${{ steps.exceptions.outputs.changed }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # security update: what changed since the commit of the published version
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: pins
@@ -176,15 +235,18 @@ jobs:
       - name: Plan (version number, publish or not, latest)
         id: plan
         env:
-          GITHUB_TOKEN: ${{ github.token }} # only to read the published tags
+          GITHUB_TOKEN: ${{ github.token }} # only to read the published tags and labels
+          CHANGED: ${{ steps.changes.outputs.changed || 'false' }}
         run: |
           mode="$MODE"
           if [ "$mode" = check ]; then mode=release; fi
-          python3 scripts/pins.py plan --mode "$mode" --changed "${{ steps.changes.outputs.changed || 'false' }}" --image "$IMAGE"
+          python3 scripts/pins.py plan --mode "$mode" --changed "$CHANGED" --image "$IMAGE"
 
       - name: Changelog entry with the changed packages
         if: steps.plan.outputs.commit == 'true'
-        run: python3 scripts/pins.py changelog "${{ steps.plan.outputs.tag }}" "$RUNNER_TEMP/changes.json"
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: python3 scripts/pins.py changelog "$TAG" "$RUNNER_TEMP/changes.json"
 
       # the state that is built, tested and (on main) committed: pins, Debian packages, changelog
       - name: Hand over the release files
@@ -204,6 +266,7 @@ jobs:
     needs: plan
     # explicit: probe is skipped outside security updates, and a skipped job further up would skip this one too
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.action != 'nothing' }}
+    # no permissions here: the rights of the calling job - read (check) or packages: write to push (release job)
     strategy:
       fail-fast: true
       matrix:
@@ -215,8 +278,10 @@ jobs:
     env:
       ARCH: ${{ matrix.arch }}
       TAG: ${{ needs.plan.outputs.tag }}
+      REPO: ${{ github.repository }}
+      REVISION: ${{ github.sha }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 2 # HEAD^1 = main before this change (pull request: the base; push: the previous state)
@@ -224,11 +289,16 @@ jobs:
         with:
           name: release-files
           path: .
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.MODE == 'security-update' # the findings of the published image (probe)
+        with:
+          name: os-lock-${{ matrix.arch }}
+          path: ${{ runner.temp }}/os
 
       - name: Install Trivy (fixed version, SHA-256 checked, no GitHub Action)
         run: sh scripts/install-trivy.sh
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build the final image without cache (with version label)
         run: |
@@ -236,8 +306,8 @@ jobs:
           python3 scripts/pins.py run "Final build $ARCH" -- docker buildx build --no-cache --pull --platform "linux/$ARCH" $args \
             --label org.opencontainers.image.title=SAMONBOARDING \
             --label "org.opencontainers.image.version=$TAG" \
-            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
-            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --label "org.opencontainers.image.source=https://github.com/$REPO" \
+            --label "org.opencontainers.image.revision=$REVISION" \
             --label org.opencontainers.image.licenses=AGPL-3.0-or-later \
             --load -t "samonboarding:test-$ARCH" .
 
@@ -253,38 +323,35 @@ jobs:
           python3 scripts/pins.py smoke "samonboarding:test-$ARCH" --as-root
 
       # Only HIGH/CRITICAL with an available fix stop. check: a finding that is already on main in the same version
-      # only warns - the change did not bring it in, the daily security update on main handles it. release: a new
-      # finding gets a temporary exception (committed with the release). security update: the exceptions were
-      # already set from the probe scans. An expired exception always stops.
+      # only warns - the change did not bring it in, the daily security update on main handles it. release: every
+      # finding without a valid exception stops - a release never sets one (it does not renew the pins, so it cannot
+      # know whether the fix is installable); the security update renews the pins and sets exceptions only for what
+      # it really cannot install yet. security update: the exceptions were already set from the probe scans; an
+      # expired one only does not stop if the published image has the same findings. An expired exception stops.
       - name: Vulnerability scan (Trivy, only HIGH/CRITICAL with an available fix stop)
         run: |
-          mkdir -p "$RUNNER_TEMP/auto"
+          hint="Remedy: start Image with mode security-update. It renews the pins and sets a temporary exception only for what is not installable yet; for a version that is not released yet it tests and commits the renewed pins without publishing. Then start the release again."
           case "$MODE" in
-            check) python3 scripts/pins.py scan "samonboarding:test-$ARCH" --label "$TAG $ARCH" --inherited-from HEAD^1 ;;
-            release) python3 scripts/pins.py scan "samonboarding:test-$ARCH" --label "$TAG $ARCH" --auto-out "$RUNNER_TEMP/auto/auto-$ARCH.json" ;;
-            *) python3 scripts/pins.py scan "samonboarding:test-$ARCH" --label "$TAG $ARCH" ;;
+            check) python3 scripts/pins.py scan "samonboarding:test-$ARCH" --platform "linux/$ARCH" --label "$TAG $ARCH" --inherited-from HEAD^1 ;;
+            release) python3 scripts/pins.py scan "samonboarding:test-$ARCH" --platform "linux/$ARCH" --label "$TAG $ARCH" --hint "$hint" ;;
+            *) python3 scripts/pins.py scan "samonboarding:test-$ARCH" --platform "linux/$ARCH" --label "$TAG $ARCH" --baseline "$RUNNER_TEMP/os/baseline-$ARCH.json" ;;
           esac
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: env.MODE == 'release'
-        with:
-          name: auto-${{ matrix.arch }}
-          path: ${{ runner.temp }}/auto/auto-${{ matrix.arch }}.json
-          retention-days: 3
 
       # Same builder: every layer comes from the build above (exactly the checked image). Pushed WITHOUT a tag - the
-      # tags are set in the publish job only when both platforms passed.
+      # tags are set in the publish job (image.yml) only when both platforms passed.
       - name: Push the checked image (untagged, only main)
         if: env.PUBLISH == 'true' && needs.plan.outputs.action == 'publish'
         env:
           GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
         run: |
           args="$(python3 scripts/pins.py build-args)"
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
           python3 scripts/pins.py run "Push $ARCH" -- docker buildx build --platform "linux/$ARCH" $args \
             --label org.opencontainers.image.title=SAMONBOARDING \
             --label "org.opencontainers.image.version=$TAG" \
-            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
-            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --label "org.opencontainers.image.source=https://github.com/$REPO" \
+            --label "org.opencontainers.image.revision=$REVISION" \
             --label org.opencontainers.image.licenses=AGPL-3.0-or-later \
             --metadata-file "$RUNNER_TEMP/push.json" \
             --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" .
@@ -300,133 +367,44 @@ jobs:
           path: ${{ runner.temp }}/digest/${{ matrix.arch }}
           retention-days: 3
 
-  publish:
-    name: Commit, publish, release
+  dry-run:
+    name: Dry run
     needs: [plan, image]
-    # also when nothing changed (image skipped): a missing release page of a published version is created then
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.image.result == 'success' || (needs.image.result == 'skipped' && needs.plan.outputs.action == 'nothing')) }}
+    # everything that does not publish (pull request, push, another branch); on main the job "publish" in image.yml
+    # does the real thing
+    if: ${{ !cancelled() && !inputs.publish && needs.plan.result == 'success' && (needs.image.result == 'success' || (needs.image.result == 'skipped' && needs.plan.outputs.action == 'nothing')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
+    permissions:
+      contents: read
     env:
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false # no stored git credentials; the one commit below passes the token explicitly
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
           path: .
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: env.MODE == 'release' && needs.image.result == 'success' && needs.plan.outputs.action == 'publish'
-        with:
-          pattern: auto-*
-          path: ${{ runner.temp }}/auto
-          merge-multiple: true
-
-      - name: Temporary exceptions (release, from the scans of both platforms)
-        id: exceptions
-        if: env.MODE == 'release' && needs.image.result == 'success' && needs.plan.outputs.action == 'publish'
-        run: python3 scripts/pins.py trivyignore-auto "$RUNNER_TEMP/auto/auto-amd64.json" "$RUNNER_TEMP/auto/auto-arm64.json"
-
       - name: Dry run - nothing is committed or published
-        if: env.PUBLISH != 'true' && needs.plan.outputs.action != 'nothing'
+        if: needs.plan.outputs.action != 'nothing'
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          ACTION: ${{ needs.plan.outputs.action }}
         run: |
-          echo "::notice title=Dry run::${{ github.event_name }} on ${{ github.ref_name }}: checked only, nothing is committed or published"
+          echo "::notice title=Dry run::$EVENT on $REF_NAME ($ACTION $TAG): checked only, nothing is committed or published"
           python3 scripts/pins.py release-notes "$TAG" --image "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
           if [ "$MODE" = security-update ]; then python3 scripts/pins.py bundle; fi
 
-      # also when only the temporary exceptions changed (new one, or removed because the fix is in the build now)
-      - name: Commit the new pins, the changelog entry and the temporary exceptions
-        if: env.PUBLISH == 'true' && (needs.plan.outputs.commit == 'true' || needs.plan.outputs.ignore_changed == 'true' || steps.exceptions.outputs.changed == 'true')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ needs.plan.outputs.commit }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ "$COMMIT" = true ]; then
-            git add images.lock os-packages.lock requirements.txt package.json package-lock.json CHANGELOG.de.md CHANGELOG.md .trivyignore
-            git commit -q -m "Security update $TAG (same program, updated packages)"
-          else
-            # only the exceptions: renewed pins that were not built and tested (plan "nothing") are never committed
-            git add .trivyignore
-            git commit -q -m "Temporary Trivy exceptions updated (automatic, $TAG)"
-          fi
-          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          git -c "http.extraheader=AUTHORIZATION: basic $auth" push origin HEAD:main
-
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: env.PUBLISH == 'true' && needs.plan.outputs.action == 'publish'
+        if: env.MODE == 'security-update'
         with:
-          pattern: digest-*
-          path: ${{ runner.temp }}/digest
+          pattern: os-lock-*
+          path: ${{ runner.temp }}/os
           merge-multiple: true
-
-      - name: Publish the image (only main, never overwrites a version)
-        if: env.PUBLISH == 'true' && needs.plan.outputs.action == 'publish'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }} # read the published tags
-          LATEST: ${{ needs.plan.outputs.latest }}
-          MINOR: ${{ needs.plan.outputs.minor }}
-          MINOR_LATEST: ${{ needs.plan.outputs.minor_latest }}
-        run: |
-          if python3 scripts/pins.py registry-tags "$IMAGE" | grep -qx "$TAG"; then
-            echo "::error title=Already published::$IMAGE:$TAG appeared meanwhile - published versions are never overwritten"; exit 1
-          fi
-          refs=""
-          for arch in amd64 arm64; do
-            digest="$(cat "$RUNNER_TEMP/digest/$arch" 2>/dev/null)" || { echo "::error title=Platform missing::No checked $arch image from this run"; exit 1; }
-            case "$digest" in sha256:*) refs="$refs $IMAGE@$digest" ;; *) echo "::error title=Platform missing::Invalid $arch digest"; exit 1 ;; esac
-          done
-          tags="--tag $IMAGE:$TAG"
-          if [ "$MINOR_LATEST" = true ]; then tags="$tags --tag $IMAGE:$MINOR"; fi
-          if [ "$LATEST" = true ]; then tags="$tags --tag $IMAGE:latest"; fi
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          python3 scripts/pins.py run "Publish" -- docker buildx imagetools create $tags $refs
-          platforms="$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' \
-            | python3 -c 'import json, sys; print(" ".join(sorted({m["platform"]["architecture"] for m in json.load(sys.stdin)["manifests"] if m.get("platform", {}).get("os") == "linux"})))')"
-          docker logout ghcr.io
-          [ "$platforms" = "amd64 arm64" ] || { echo "::error title=Publishing incomplete::$IMAGE:$TAG contains '$platforms' instead of amd64 and arm64"; exit 1; }
-          echo "::notice title=Published::$IMAGE:$TAG$( [ "$MINOR_LATEST" = true ] && echo " :$MINOR")$( [ "$LATEST" = true ] && echo ' :latest')"
-
-      # A release page per published version: tag v<version>, changelog entry as text, attached: docker-compose.yml,
-      # env.example and the image files for servers without internet (docker load) - exactly the published images,
-      # pulled back from the registry. Created once, never changed; if it is missing (e.g. the step failed last
-      # time) it is created on the next run.
-      - name: GitHub release (only main)
-        if: env.PUBLISH == 'true' && needs.plan.outputs.tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }} # read the published tags
-          LATEST: ${{ needs.plan.outputs.latest }}
-          ACTION: ${{ needs.plan.outputs.action }}
-          REPO: ${{ github.repository }}
-        run: |
-          if [ "$ACTION" != publish ] \
-            && ! python3 scripts/pins.py registry-tags "$IMAGE" | grep -qx "$TAG"; then
-            echo "Image $TAG is not published - no release"; exit 0
-          fi
-          if gh release view "v$TAG" --repo "$REPO" > /dev/null 2>&1; then
-            echo "Release v$TAG exists - left unchanged"; exit 0
-          fi
-          python3 scripts/pins.py release-notes "$TAG" --image "$IMAGE" --out "$RUNNER_TEMP/notes.md"
-          assets="$RUNNER_TEMP/assets"
-          mkdir -p "$assets"
-          cp docker-compose.yml "$assets/docker-compose.yml"
-          cp .env.example "$assets/env.example"
-          if [ "$ACTION" = publish ]; then
-            for arch in amd64 arm64; do
-              docker pull -q --platform "linux/$arch" "$IMAGE@$(cat "$RUNNER_TEMP/digest/$arch")" > /dev/null
-              docker tag "$IMAGE@$(cat "$RUNNER_TEMP/digest/$arch")" "$IMAGE:$TAG"
-              docker save "$IMAGE:$TAG" | gzip -6 > "$assets/samonboarding-$TAG-$arch.tar.gz"
-              docker rmi "$IMAGE:$TAG" > /dev/null
-            done
-          fi
-          latest=false
-          if [ "$LATEST" = true ]; then latest=true; fi
-          gh release create "v$TAG" --repo "$REPO" --target "$(git rev-parse HEAD)" \
-            --title "SAMONBOARDING $TAG" --notes-file "$RUNNER_TEMP/notes.md" --latest="$latest" "$assets"/*
-          echo "::notice title=Release::v$TAG created"
+      - name: Expired exceptions (the run stays red)
+        if: env.MODE == 'security-update'
+        run: python3 scripts/pins.py expired-check "$RUNNER_TEMP"/os/expired-*.json

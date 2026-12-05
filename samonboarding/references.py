@@ -21,6 +21,7 @@ from ldap3.core.exceptions import LDAPException
 
 from . import config
 from .adguid import guid_filter, read_guid
+from .dn import dn_in_any
 from .errors import AdError
 from .ldap_client import get_object, ldap_search
 from .storage import file_lock, load_json, save_json
@@ -150,12 +151,20 @@ def repair(conn, base):
     problems = check(conn, base)
     moves = {p["dn"].lower(): p["newDn"] for p in problems if p["kind"] == "moved" and p["newDn"]}
     replaced = [p["dn"] for p in problems if p["kind"] == "replaced"]
+    held = _offboarding_moves_to_hold(moves)
     if moves:
-        _visit(lambda dn, where: moves.get(dn.lower(), dn), write=True)
+
+        def apply(dn, where):
+            if held and str(where.get("label", "")).startswith(OFFBOARDING_LABEL):
+                return dn  # this setting keeps its old DN (see _offboarding_moves_to_hold)
+            return moves.get(dn.lower(), dn)
+
+        _visit(apply, write=True)
     known = load_json(FILE, {})
     known = known if isinstance(known, dict) else {}
     for old, new in moves.items():
-        guid = known.pop(old, "")
+        # a DN still used by a held setting stays known, so that it keeps being reported
+        guid = known.get(old, "") if old in held else known.pop(old, "")
         if guid:
             known[new.lower()] = guid
     for dn in replaced:
@@ -166,4 +175,38 @@ def repair(conn, base):
         if guid:
             known[dn.lower()] = guid
     save_json(FILE, known)
-    return [{"dn": p["dn"], "newDn": p["newDn"], "kind": p["kind"]} for p in problems if p["kind"] != "missing"]
+    out = []
+    for p in problems:
+        if p["kind"] == "missing":
+            continue
+        item = {"dn": p["dn"], "newDn": p["newDn"], "kind": p["kind"]}
+        if p["dn"].lower() in held:
+            only_offboarding = all(str(w.get("label", "")).startswith(OFFBOARDING_LABEL) for w in p["where"])
+            item.update(skipped=held[p["dn"].lower()], kind="skipped" if only_offboarding else p["kind"])
+        out.append(item)
+    return out
+
+
+OFFBOARDING_LABEL = "Offboarding:"
+
+
+def _offboarding_moves_to_hold(moves):
+    """Code logic 2026-12: the new DNs must not put the OU for offboarded accounts inside a source OU (the rule of the
+    settings page). Then the offboarding setting is not changed - {old DN lower: reason} for its moved DNs."""
+    cfg = load_json(config.OFFBOARDING_CONFIG_FILE, {})
+    if not isinstance(cfg, dict) or not moves:
+        return {}
+    target = str(cfg.get("targetOu") or "").strip()
+    sources = [str(s).strip() for s in cfg.get("sourceOus") or [] if isinstance(s, str) and s.strip()]
+    used = [d for d in [target, *sources] if d and d.lower() in moves]
+    if not used or not target:
+        return {}
+    new_target = moves.get(target.lower(), target)
+    new_sources = [moves.get(s.lower(), s) for s in sources]
+    if not dn_in_any(new_target, new_sources):
+        return {}
+    reason = (
+        "Nicht übernommen: Die OU für offgeboardete Konten läge danach in einer Quell-OU. "
+        "Bitte die Offboarding-Einstellungen von Hand anpassen."
+    )
+    return {d.lower(): reason for d in used}

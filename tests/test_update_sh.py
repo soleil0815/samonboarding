@@ -1,6 +1,7 @@
 """update.sh (manual path) with a simulated docker: update, rollback, compose file from the image, offline,
 restore and cleanup. Everything in temporary folders - never in the real /etc or in real data."""
 
+import io
 import json
 import os
 import shutil
@@ -64,7 +65,7 @@ class UpdateShTests(unittest.TestCase):
         state.update(values)
         self.state_file.write_text(json.dumps(state), encoding="utf-8")
 
-    def run_update(self, *args, stdin=None, extra_env=None):
+    def run_update(self, *args, stdin=None, extra_env=None, cwd=None):
         env = dict(
             os.environ,
             PATH=f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
@@ -81,6 +82,7 @@ class UpdateShTests(unittest.TestCase):
             text=True,
             env=env,
             input=stdin,
+            cwd=cwd,
             timeout=60,
             check=False,
         )
@@ -274,7 +276,8 @@ class UpdateShTests(unittest.TestCase):
         d = self.dir
         for name in ("samonboarding/main.py", "tests/test_x.py", "scripts/internet-sperre.sh", ".github/workflows/a.yml",
                      "Dockerfile", "requirements.txt", "images.lock", "README.md", ".dateiliste", "LICENSE",
-                     "samonboarding-1.40.0/update.sh", "docker-compose.image.yml", ".update-xyz/f"):  # fmt: skip
+                     "samonboarding-1.40.0/update.sh", "docker-compose.image.yml", ".update-xyz/f",
+                     ".restore-AbC123"):  # fmt: skip
             path = d / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("x", encoding="utf-8")
@@ -520,6 +523,157 @@ class UpdateShTests(unittest.TestCase):
         done = self.run_update("--cleanup", "-y")
         self.assertEqual(done.returncode, 0)
         self.assertIn("Nothing to clean up", done.stdout)
+
+    # --- Operations 2026-12 ------------------------------------------------------------------------------------------
+    def make_tar(self, path, members):
+        """members: [(name, text or None for a link to /etc, mode)]"""
+        with tarfile.open(path, "w:gz") as tar:
+            for name, text, mode in members:
+                info = tarfile.TarInfo(name)
+                if text is None:
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = "/etc"
+                    tar.addfile(info)
+                    continue
+                payload = text.encode("utf-8")
+                info.size, info.mode = len(payload), mode
+                tar.addfile(info, io.BytesIO(payload))
+        return path
+
+    def no_restore_copies_left(self):
+        self.assertEqual([p.name for p in self.dir.iterdir() if p.name.startswith(".restore-")], [])
+
+    def test_restore_refuses_while_the_container_keeps_running(self):
+        good = self.make_backup("vor-2.0.0-20260101-000000.tar.gz", {"config.json": "neu"})
+        self.change(stop_fails=True)
+        done = self.run_update("--restore", f"data/backups/{good.name}", "-y")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("could not be stopped", done.stderr)
+        self.assertEqual((self.dir / "data" / "config.json").read_text(encoding="utf-8"), "{}")
+        self.assertFalse([p for p in (self.dir / "data" / "backups").iterdir() if "wiederherstellen" in p.name])
+
+    def test_restore_checks_the_archive_only_after_stopping(self):
+        # the program swaps the checked archive for one with a link right before it is stopped
+        good = self.make_backup("vor-2.0.0-20260101-000000.tar.gz", {"config.json": "neu"})
+        evil = self.make_tar(Path(self.tmp.name) / "evil.tar.gz", [("config.json", "x", 0o600), ("lnk", None, 0)])
+        self.change(on_stop=[str(evil), str(good)])
+        done = self.run_update("--restore", f"data/backups/{good.name}", "-y")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("links or special files", done.stderr)
+        self.assertFalse(os.path.lexists(self.dir / "data" / "lnk"))
+        self.assertEqual((self.dir / "data" / "config.json").read_text(encoding="utf-8"), "{}")
+        self.assertTrue(self.state()["container"]["running"])  # nothing changed: started again
+        self.no_restore_copies_left()
+
+    def test_restore_refuses_links(self):
+        backups = self.dir / "data" / "backups"
+        outside = self.make_backup("vor-2.0.0-20260101-000000.tar.gz", {"config.json": "von aussen"})
+        elsewhere = Path(self.tmp.name) / "anderswo.tar.gz"
+        shutil.move(outside, elsewhere)
+        os.symlink(elsewhere, backups / "vor-2.0.0-20260101-000000.tar.gz")
+        done = self.run_update("--restore", "data/backups/vor-2.0.0-20260101-000000.tar.gz", "-y")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("contains links", done.stderr)
+        self.assertTrue(os.path.islink(backups / "vor-2.0.0-20260101-000000.tar.gz"))  # reported, never deleted
+        self.assertEqual((self.dir / "data" / "config.json").read_text(encoding="utf-8"), "{}")
+        # data/backups itself a link to a folder outside
+        os.unlink(backups / "vor-2.0.0-20260101-000000.tar.gz")
+        shutil.rmtree(backups)
+        folder = Path(self.tmp.name) / "fremde-sicherungen"
+        folder.mkdir()
+        shutil.copy(elsewhere, folder / "vor-2.0.0-20260101-000000.tar.gz")
+        os.symlink(folder, backups)
+        done = self.run_update("--restore", "data/backups/vor-2.0.0-20260101-000000.tar.gz", "-y")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("data/backups is a link", done.stderr)
+        self.assertEqual((self.dir / "data" / "config.json").read_text(encoding="utf-8"), "{}")
+        self.no_restore_copies_left()
+
+    def test_restore_refuses_an_archive_with_backups(self):
+        backups = self.dir / "data" / "backups"
+        backups.mkdir()
+        (backups / "vor-1.tar.gz").write_text("alte sicherung", encoding="utf-8")
+        evil = self.make_tar(
+            backups / "vor-2.0.0-20260101-000000.tar.gz",
+            [("config.json", "neu", 0o600), ("backups/vor-1.tar.gz", "ueberschrieben", 0o600)],
+        )
+        done = self.run_update("--restore", f"data/backups/{evil.name}", "-y")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("contains backups/", done.stderr)
+        self.assertEqual((backups / "vor-1.tar.gz").read_text(encoding="utf-8"), "alte sicherung")
+        self.assertEqual((self.dir / "data" / "config.json").read_text(encoding="utf-8"), "{}")
+
+    def test_restore_takes_no_rights_from_the_archive_and_leaves_no_copy(self):
+        backups = self.dir / "data" / "backups"
+        backups.mkdir()
+        good = self.make_tar(backups / "vor-2.0.0-20260101-000000.tar.gz", [("config.json", "neu", 0o777)])
+        done = self.run_update("--restore", f"data/backups/{good.name}", "-y")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        restored = self.dir / "data" / "config.json"
+        self.assertEqual(restored.read_text(encoding="utf-8"), "neu")
+        self.assertEqual(restored.stat().st_mode & 0o077, 0)  # readable only by its owner
+        if os.getuid() == 0:
+            self.assertEqual(restored.stat().st_uid, 10001)
+        self.no_restore_copies_left()
+        text = (ROOT / "update.sh").read_text(encoding="utf-8")
+        self.assertIn("--no-same-owner --no-same-permissions", text)
+        self.assertNotIn("chown -R ", text)  # -hR: never follow a link
+
+    def test_offline_file_relative_to_the_calling_folder(self):
+        folder = Path(self.tmp.name) / "downloads"
+        folder.mkdir()
+        (folder / "samonboarding-2.0.1-amd64.tar.gz").write_text(f"{REPO}:2.0.1 img-201 2.0.1", encoding="utf-8")
+        self.change(compose={"img-201": COMPOSE_V2}, registry={})
+        done = self.run_update("--offline", "downloads/samonboarding-2.0.1-amd64.tar.gz", cwd=self.tmp.name)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("SAMONBOARDING_VERSION=2.0.1\n", self.env_text())
+
+    def test_missing_offline_file_leaves_env_untouched(self):
+        before = f"AD_DOMAIN=firma.local\nSAMONBOARDING_IMAGE={REPO}:1.48.1\n"
+        (self.dir / ".env").write_text(before, encoding="utf-8")
+        done = self.run_update("--offline", "gibt-es-nicht.tar.gz")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("Image file not found", done.stderr)
+        self.assertEqual(self.env_text(), before)
+        self.assertFalse((self.dir / ".env.update-bak").exists())
+
+    def test_cleanup_spares_own_backups_and_image_files(self):
+        d = self.dir
+        own = [
+            "samonboarding-20261201.tar.gz",
+            "samonboarding-2.0.1-amd64.tar.gz",
+            "samonboarding-2.0.1.tar",
+            "samonboarding-2.0.1.tar.gz",
+            "samonboarding-1.48-sicherung.zip",
+            "meine-daten.zip",
+        ]
+        for name in own:
+            (d / name).write_text("eigen", encoding="utf-8")
+        (d / "samonboarding-1.40.0-notizen").mkdir()
+        (d / "samonboarding-1.40.0-notizen" / "update.sh").write_text("x", encoding="utf-8")
+        (d / "samonboarding-1.41.0").mkdir()  # no update.sh: not an unpacked release
+        (d / "samonboarding-1.41.0" / "wichtig.txt").write_text("w", encoding="utf-8")
+        (d / "samonboarding-1.40.0").mkdir()
+        (d / "samonboarding-1.40.0" / "update.sh").write_text("x", encoding="utf-8")
+        (d / "samonboarding-1.48.1.zip").write_text("zip", encoding="utf-8")
+        (d / "samonboarding-2.0.1-s2.zip").write_text("zip", encoding="utf-8")  # security update releases too
+        done = self.run_update("--cleanup", "-y")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for name in own:
+            self.assertTrue((d / name).exists(), name)
+        self.assertTrue((d / "samonboarding-1.40.0-notizen" / "update.sh").exists())
+        self.assertTrue((d / "samonboarding-1.41.0" / "wichtig.txt").exists())
+        self.assertFalse((d / "samonboarding-1.40.0").exists())  # release files of old versions: removed
+        self.assertFalse((d / "samonboarding-2.0.1-s2.zip").exists())
+        self.assertFalse((d / "samonboarding-1.48.1.zip").exists())
+
+    def test_cleanup_with_a_container_that_mounts_the_root(self):
+        (self.dir / "Dockerfile").write_text("x", encoding="utf-8")
+        self.change(mounts=["/"])
+        done = self.run_update("--cleanup", "-y")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue((self.dir / "Dockerfile").exists())  # everything is inside a mounted folder
+        self.assertIn("protected data", done.stdout)
 
 
 class UpdateShTextTests(unittest.TestCase):

@@ -258,7 +258,13 @@ def check_user_role(conn, search_base, username, bind_user="", raise_errors=Fals
         log.warning("Rollenpruefung fehlgeschlagen: %s", e)
         if raise_errors:
             raise RoleCheckError(str(e)) from e
-        return None, "Die Berechtigungen konnten nicht geprüft werden. Details stehen im Protokoll.", "", ""
+        return (
+            None,
+            "Die Berechtigungen konnten nicht geprüft werden. Bitte erneut anmelden. Hilft das nicht: "
+            "Administratoren finden die Ursache mit „docker compose logs“ auf dem Server.",
+            "",
+            "",
+        )
 
 
 def is_admin(user):

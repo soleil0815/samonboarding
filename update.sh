@@ -74,6 +74,11 @@ case "$WANT_VERSION" in
 esac
 [ "$WANT_VERSION" != latest ] || WANT_VERSION=""
 
+# --offline FILE is given relative to the folder the script was called from: make it absolute before changing folder
+if [ -n "$OFFLINE_FILE" ]; then
+    case "$OFFLINE_FILE" in /*) ;; *) OFFLINE_FILE="$(pwd -P)/$OFFLINE_FILE" ;; esac
+fi
+
 # Work in the folder of this script (where docker-compose.yml, .env and data/ are)
 cd "$(dirname "$0")"
 HERE="$(pwd -P)"
@@ -199,6 +204,10 @@ take_compose_from_image() {  # $1 = image reference
 do_update() {
     [ -f docker-compose.yml ] || fail "docker-compose.yml is missing in $HERE."
     [ -f .env ] || fail ".env is missing: copy env.example (from the release) or .env.example as .env and fill it in (see README)."
+    # checked before .env is touched (backup copy, migration of SAMONBOARDING_IMAGE)
+    if [ -n "$OFFLINE_FILE" ]; then
+        [ -f "$OFFLINE_FILE" ] && [ -r "$OFFLINE_FILE" ] || fail "Image file not found: $OFFLINE_FILE - nothing changed."
+    fi
     cp -p .env "$HERE/.env.update-bak"
 
     # .env of versions up to 1.48: SAMONBOARDING_IMAGE=ghcr.io/...:<tag> -> SAMONBOARDING_VERSION
@@ -218,10 +227,12 @@ do_update() {
     fi
 
     if [ -n "$OFFLINE_FILE" ]; then
-        [ -f "$OFFLINE_FILE" ] || fail "Image file not found: $OFFLINE_FILE"
         step "Loading the image file (without internet)"
         loaded="$(docker load -i "$OFFLINE_FILE" | sed -n 's/^Loaded image: //p' | grep "^$IMAGE_REPO:" | head -n 1)"
-        [ -n "$loaded" ] || fail "The file does not contain a SAMONBOARDING image ($IMAGE_REPO)."
+        if [ -z "$loaded" ]; then
+            cat .env.update-bak > .env; rm -f .env.update-bak
+            fail "The file does not contain a SAMONBOARDING image ($IMAGE_REPO) - nothing changed."
+        fi
         WANT_VERSION="${loaded##*:}"; SET_VERSION=1
         ok "Loaded: $loaded"
     fi
@@ -285,6 +296,12 @@ do_update() {
 }
 
 # --- restore ----------------------------------------------------------------------------------------------------------
+# data/ (and data/backups in it) belongs to the program user: while the container runs, the program could swap the
+# archive or turn it into a link between the check and the extraction. So: stop the container first, then check and
+# extract only a private copy that root made outside data/.
+RESTORE_COPY=""
+remove_restore_copy() { if [ -n "$RESTORE_COPY" ]; then rm -f "$RESTORE_COPY"; fi; }
+
 do_restore() {
     file="$RESTORE_FILE"
     if [ "$SET_VERSION" = 1 ]; then refuse_before_2 "$WANT_VERSION"; else refuse_before_2 "$(env_get SAMONBOARDING_VERSION)"; fi
@@ -294,16 +311,55 @@ do_restore() {
     esac
     case "$file" in *..*) fail "Invalid path: $file" ;; esac
     [ -f "$file" ] || fail "Backup not found: $file"
-    list="$(tar -tzf "$file" 2>/dev/null)" || fail "$file is not a readable backup (tar.gz)."
-    if printf '%s\n' "$list" | grep -Eq '^/|(^|/)\.\.(/|$)'; then fail "$file contains unsafe paths - not restored."; fi
-    # only plain files and folders: no links, hard links or device files (they could point out of data/)
-    types="$(tar -tvzf "$file" 2>/dev/null | cut -c1)" || fail "$file is not a readable backup (tar.gz)."
-    if printf '%s\n' "$types" | grep -q '[^-d]'; then fail "$file contains links or special files - not restored."; fi
     say "The data in data/ is replaced by $file."
     say "The current state is saved first (data/backups/vor-wiederherstellen-<time>.tar.gz)."
     ask "Restore now?" no || fail "Nothing changed."
+
     step "Stopping the container"
+    was_running="$(current_container)"
     dc stop >/dev/null 2>&1 || true
+    if [ -n "$was_running" ]; then
+        running="$(docker inspect --format '{{.State.Running}}' "$was_running" 2>/dev/null || true)"
+        if [ "$running" = true ] || [ -n "$(current_container)" ]; then
+            fail "The container could not be stopped - nothing restored (docker compose stop, then try again)."
+        fi
+    fi
+    # from here on: on a refusal start the container again as it was ("nothing changed")
+    refuse() {
+        if [ -n "$was_running" ]; then dc start >/dev/null 2>&1 || true; fi
+        fail "$1"
+    }
+
+    # data/backups itself must not be a link (data/ may be one that root made: then its real place counts)
+    [ -d "$HERE/data/backups" ] && [ ! -L "$HERE/data/backups" ] || refuse "data/backups is a link or not a folder - nothing restored."
+    backups="$(cd -P "$HERE/data/backups" 2>/dev/null && pwd -P)" || refuse "data/backups cannot be read - nothing restored."
+    # links in data/backups are never made by the program: refused (and not deleted - check them by hand)
+    found_links="$(find "$backups" -type l 2>/dev/null | head -n 5)"
+    if [ -n "$found_links" ]; then
+        refuse "data/backups contains links (the program never creates them) - nothing restored. Check and remove them by hand: $(printf '%s' "$found_links" | tr '\n' ' ')"
+    fi
+    [ ! -L "$file" ] || refuse "$file is a link - nothing restored."
+    [ -f "$file" ] || refuse "Backup not found: $file"
+    real="$(resolve "$file" 2>/dev/null || true)"
+    case "$real" in
+        "$backups"/*) ;;
+        *) refuse "$file does not lead to a file in data/backups ($real) - nothing restored." ;;
+    esac
+
+    # private copy (only root can read it), outside data/; always removed at the end
+    trap remove_restore_copy EXIT
+    trap 'exit 1' INT TERM HUP
+    RESTORE_COPY="$(umask 077 && mktemp "$HERE/.restore-XXXXXX")" || refuse "No temporary copy possible in $HERE - nothing restored."
+    cat -- "$real" > "$RESTORE_COPY" || refuse "$file could not be copied (disk full?) - nothing restored."
+
+    list="$(tar -tzf "$RESTORE_COPY" 2>/dev/null)" || refuse "$file is not a readable backup (tar.gz)."
+    if printf '%s\n' "$list" | grep -Eq '^/|(^|/)\.\.(/|$)'; then refuse "$file contains unsafe paths - not restored."; fi
+    # only plain files and folders: no links, hard links or device files (they could point out of data/)
+    types="$(tar -tvzf "$RESTORE_COPY" 2>/dev/null | cut -c1)" || refuse "$file is not a readable backup (tar.gz)."
+    if printf '%s\n' "$types" | grep -q '[^-d]'; then refuse "$file contains links or special files - not restored."; fi
+    # a backup never contains backups/: it would overwrite the safety copy and the other backups
+    if printf '%s\n' "$list" | grep -Eq '^(\./)*backups(/|$)'; then refuse "$file contains backups/ - not restored."; fi
+
     stamp="$(date '+%Y%m%d-%H%M%S')"
     (
         cd data
@@ -315,19 +371,26 @@ do_restore() {
         if [ $# -gt 0 ]; then
             # nothing is deleted unless the safety copy is complete and readable (disk full, no rights ...)
             safe="backups/vor-wiederherstellen-$stamp.tar.gz"
+            [ ! -e "$safe" ] && [ ! -L "$safe" ] && [ ! -e "$safe.tmp" ] && [ ! -L "$safe.tmp" ] || exit 1
             # "--": names in data/ come from the app and must never be read as tar options (e.g. --checkpoint-action)
             (umask 077 && tar -czf "$safe.tmp" -- "$@") || { rm -f "$safe.tmp"; exit 1; }
             gzip -t "$safe.tmp" && tar -tzf "$safe.tmp" >/dev/null || { rm -f "$safe.tmp"; exit 1; }
             mv "$safe.tmp" "$safe" || exit 1
             chmod 600 "$safe" 2>/dev/null || true
         fi
-        for entry in "$@"; do rm -rf "./$entry" || exit 1; done
-    ) || fail "The current state could not be saved - nothing restored."
-    if ! tar -xzf "$file" -C data; then
-        if [ "$(id -u)" = 0 ]; then chown -R "$APP_UID:$APP_UID" data || true; fi
+        for entry in "$@"; do rm -rf "./$entry" || exit 2; done
+    ) || {
+        # 1 = the safety copy failed (nothing deleted), 2 = deleting failed after a complete safety copy
+        [ $? = 1 ] || fail "Restoring failed - the previous state is in data/backups/vor-wiederherstellen-$stamp.tar.gz"
+        refuse "The current state could not be saved - nothing restored."
+    }
+    # owner and rights do not come from the archive: everything belongs to the program user, readable only by it
+    if ! (umask 077 && tar --no-same-owner --no-same-permissions -xzf "$RESTORE_COPY" -C data); then
+        if [ "$(id -u)" = 0 ]; then chown -hR "$APP_UID:$APP_UID" data || true; fi
         fail "Restoring failed - the previous state is in data/backups/vor-wiederherstellen-$stamp.tar.gz"
     fi
-    if [ "$(id -u)" = 0 ]; then chown -R "$APP_UID:$APP_UID" data; fi
+    remove_restore_copy
+    if [ "$(id -u)" = 0 ]; then chown -hR "$APP_UID:$APP_UID" data; fi
     ok "Backup restored ($file)"
     [ "$SET_VERSION" = 0 ] || env_set SAMONBOARDING_VERSION "$WANT_VERSION"
     step "Starting"
@@ -371,6 +434,8 @@ $r"; }
 overlaps_protected() {  # is $1 (resolved) a protected path, inside one, or does it contain one?
     printf '%s\n' "$PROTECTED" | while IFS= read -r p; do
         [ -n "$p" ] || continue
+        # a container that mounts / (e.g. a monitoring agent) has everything mounted: nothing is deleted then
+        if [ "$p" = / ]; then echo yes; break; fi
         case "$1" in "$p"|"$p"/*) echo yes; break ;; esac
         case "$p" in "$1"/*) echo yes; break ;; esac
     done | grep -q yes
@@ -416,7 +481,8 @@ do_cleanup() {
         candidates="$candidates $name"
     done
     skipped=""
-    for path in "$HERE"/*.zip "$HERE"/*.ZIP "$HERE"/samonboarding-[0-9]* "$HERE"/.update-* "$HERE"/.env.update-bak; do
+    # .restore-*: private copy of a backup left by an interrupted --restore
+    for path in "$HERE"/samonboarding-[0-9]* "$HERE"/.update-* "$HERE"/.restore-* "$HERE"/.env.update-bak; do
         [ -e "$path" ] || [ -L "$path" ] || continue
         name="$(basename "$path")"
         # the lists below are split at spaces: names with spaces, wildcards or other special characters are never
@@ -424,6 +490,26 @@ do_cleanup() {
         case "$name" in
             *[!A-Za-z0-9._+-]*) skipped="$skipped
       $name (unusual name - please delete by hand if no longer needed)"; continue ;;
+        esac
+        # samonboarding-*: only release files of old versions - the ZIP samonboarding-<X.Y.Z>.zip and its unpacked
+        # folder samonboarding-<X.Y.Z>/ (with update.sh). Never own backups or image files (*.tar, *.tar.gz ...).
+        case "$name" in
+            samonboarding-*)
+                version="${name#samonboarding-}"
+                kind=folder
+                case "$version" in *.zip|*.ZIP) version="${version%.???}"; kind=zip ;; esac
+                case "$version" in *-s[0-9]*) [ -n "${version##*-s*[!0-9]*}" ] && version="${version%-s*}" ;; esac
+                case "$version" in
+                    *[!0-9.]*|.*|*.|*..*|"") continue ;;
+                    [0-9]*.[0-9]*) ;;
+                    *) continue ;;
+                esac
+                if [ "$kind" = zip ]; then
+                    [ -f "$path" ] && [ ! -L "$path" ] || continue
+                else
+                    [ -d "$path" ] && [ ! -L "$path" ] && [ -f "$path/update.sh" ] || continue
+                fi
+                ;;
         esac
         candidates="$candidates $name"
     done
@@ -468,7 +554,7 @@ do_cleanup() {
     for name in $delete; do say "      $name"; done
     for unit in $units; do say "      $ETC/systemd/system/$unit (internet block of versions up to 1.37)"; done
     [ -z "$skipped" ] || say "  Left alone:$skipped"
-    say "  Never touched: data/, backups/, .env, docker-compose.yml (and .alt/.override), update.sh, mounted folders."
+    say "  Never touched: data/, backups/, .env, docker-compose.yml (and .alt/.override), update.sh, mounted folders, *.tar/*.tar.gz files."
     ask "Delete the files listed above?" no || { say "Nothing deleted."; return 0; }
     for name in $delete; do
         # checked again directly before deleting (something may have changed while the question was open)
