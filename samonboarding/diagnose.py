@@ -766,6 +766,26 @@ def hints(data):
     d = data.get("datenordner", {})
     if d.get("wechselNichtAbgeschlossen"):
         out.append("Ein Versionswechsel wurde nicht abgeschlossen (Migration abgebrochen).")
+    corrupt = sorted(f["name"] for f in d.get("dateien") or [] if ".corrupt-" in str(f.get("name") or ""))
+    if corrupt:
+        out.append(
+            "Beschädigte Dateien wurden beiseitegelegt und durch neue ersetzt: "
+            + ", ".join(corrupt)
+            + ". Ältere Einträge stehen nur noch darin und in den Sicherungen (data/backups); die Aufbewahrungsfristen "
+            "entfernen sie später."
+        )
+    broken_db = {
+        "protokoll": "reports.db",
+        "aenderungen": "reports.db",
+        "wiederherstellung": "offboarding.db",
+    }
+    unreadable = sorted({db for key, db in broken_db.items() if (data.get(key) or {}).get("fehler")})
+    for db in unreadable:
+        out.append(
+            f"Die Datenbank {db} ist nicht lesbar. Ein Neustart des Containers prüft sie und legt eine beschädigte "
+            "Datei beiseite (neue, leere Datenbank); die alten Einträge lassen sich mit einer Sicherung "
+            "zurückholen (sh update.sh --restore data/backups/…)."
+        )
     if isinstance(d.get("freiGB"), (int, float)) and d["freiGB"] < 1:
         out.append(f"Wenig Platz im Datenordner: {d['freiGB']} GB frei.")
     h = data.get("https", {})

@@ -3,11 +3,13 @@ docker-compose.yml marker. Only in temporary folders."""
 
 import datetime as dt
 import json
+import os
 import re
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import _paths
 
@@ -101,8 +103,75 @@ class DataStateTests(unittest.TestCase):
         start = serve[serve.index("def main():") :]
         self.assertLess(start.index("data_writable()"), start.index("datastate.prepare()"))
         self.assertLess(start.index("datastate.prepare()"), start.index("uvicorn.Config("))
-        self.assertIn("except datastate.DataTooNew", start)
+        self.assertIn("except datastate.DataRefused", start)  # DataTooNew, unreadable data state, unfinished switch
+        self.assertTrue(issubclass(datastate.DataTooNew, datastate.DataRefused))
         self.assertIn("sys.exit(3)", start)
+
+    # --- ops 2026-12 -------------------------------------------------------------------------------------------------
+    def test_empty_or_broken_data_state_refuses_instead_of_treating_data_as_old(self):
+        """An existing but empty/unreadable datenstand.json skipped the protection against newer data: the data was
+        taken as "vor 2.0" and the file overwritten."""
+        (self.data / "config.json").write_text("{}", encoding="utf-8")
+        for broken in ("", "{kaputt", '{"version": "9.0.0"}', "[]"):
+            (self.data / "datenstand.json").write_text(broken, encoding="utf-8")
+            with self.assertRaises(datastate.DataStateUnreadable) as ctx:
+                datastate.prepare(self.data, "2.0.0", 1)
+            self.assertTrue(issubclass(datastate.DataStateUnreadable, datastate.DataRefused))
+            message = str(ctx.exception)
+            self.assertIn("data/datenstand.json ist leer oder nicht lesbar", message)
+            self.assertIn("sh update.sh --restore", message)
+            self.assertIn("löschen", message)
+            self.assertEqual((self.data / "datenstand.json").read_text(encoding="utf-8"), broken)  # untouched
+            self.assertEqual(self.backups(), [])
+        # only a MISSING file means data from before 2.0
+        (self.data / "datenstand.json").unlink()
+        self.assertIn("vor 2.0 -> 2.0.0", datastate.prepare(self.data, "2.0.0", 1))
+
+    def test_unreadable_data_state_names_the_newest_backup(self):
+        datastate.prepare(self.data, "2.0.0", 1)
+        (self.data / "config.json").write_text("{}", encoding="utf-8")
+        datastate.prepare(self.data, "2.1.0", 1, now=dt.datetime(2026, 12, 1, 4, 0, 0))
+        (self.data / "datenstand.json").write_text("", encoding="utf-8")
+        with self.assertRaises(datastate.DataStateUnreadable) as ctx:
+            datastate.prepare(self.data, "2.1.0", 1)
+        self.assertIn("data/backups/vor-2.1.0-20261201-040000.tar.gz", str(ctx.exception))
+
+    def test_write_state_is_synced_to_disk(self):
+        with mock.patch.object(datastate.os, "fsync", wraps=os.fsync) as fsync:
+            datastate.write_state(self.data, "2.0.0", 1)
+        self.assertGreaterEqual(fsync.call_count, 2)  # the file before the rename, the folder after it
+        self.assertEqual(self.state()["datenstand"], 1)
+        self.assertFalse((self.data / "datenstand.tmp").exists())
+        self.assertEqual((self.data / "datenstand.json").stat().st_mode & 0o777, 0o600)
+
+    def test_unfinished_switch_to_another_version_refuses(self):
+        datastate.prepare(self.data, "2.0.0", 1)
+        (self.data / "config.json").write_text('{"orig": true}', encoding="utf-8")
+
+        def broken(d):
+            (Path(d) / "config.json").write_text('{"halb": true}', encoding="utf-8")
+            raise RuntimeError("Migration kaputt")
+
+        with self.assertRaises(RuntimeError):
+            datastate.prepare(self.data, "2.1.0", 2, migrations={2: broken}, now=dt.datetime(2026, 12, 1, 4, 0, 0))
+        # the previous version on the half-migrated data: refused, nothing backed up again
+        with self.assertLogs("samonboarding.datastate", "CRITICAL"):
+            with self.assertRaises(datastate.SwitchUnfinished) as ctx:
+                datastate.prepare(self.data, "2.0.0", 1)
+        message = str(ctx.exception)
+        self.assertIn("Wechsel auf Version 2.1.0 wurde nicht abgeschlossen", message)
+        self.assertIn("sh update.sh --restore data/backups/vor-2.1.0-20261201-040000.tar.gz", message)
+        self.assertEqual(self.backups(), ["vor-2.1.0-20261201-040000.tar.gz"])
+        self.assertTrue((self.data / datastate.PENDING_NAME).exists())
+        # the version the switch was meant for may finish it
+        self.assertIn("2.0.0 -> 2.1.0", datastate.prepare(self.data, "2.1.0", 2, migrations={2: lambda d: None}))
+        self.assertFalse((self.data / datastate.PENDING_NAME).exists())
+
+    def test_leftover_marker_of_a_finished_switch_is_removed(self):
+        datastate.prepare(self.data, "2.1.0", 1)
+        (self.data / datastate.PENDING_NAME).write_text("2.1.0\n", encoding="utf-8")
+        self.assertEqual(datastate.prepare(self.data, "2.1.0", 1), "unverändert")
+        self.assertFalse((self.data / datastate.PENDING_NAME).exists())
 
     def test_program_version_without_security_counter(self):
         """Security updates (-s1, -s2) are the same program: VERSION has no counter, so no backup."""

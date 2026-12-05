@@ -36,8 +36,20 @@ PENDING_NAME = ".wechsel-laeuft"  # version change started (backup created), mig
 _BACKUP_RE = re.compile(r"^vor-(.+)-(\d{8}-\d{6})\.tar\.gz$")
 
 
-class DataTooNew(Exception):
+class DataRefused(Exception):
+    """The data must not be used by this program version as it is - abort startup (message in German for the log)."""
+
+
+class DataTooNew(DataRefused):
     """The data comes from a newer program version - abort startup."""
+
+
+class DataStateUnreadable(DataRefused):
+    """datenstand.json exists but is empty or unreadable - the protection against newer data cannot work."""
+
+
+class SwitchUnfinished(DataRefused):
+    """A switch to another version was started but not finished (half-migrated data)."""
 
 
 def _version_key(text):
@@ -61,9 +73,29 @@ def write_state(data_dir, version, data_state, now=None):
     path = Path(data_dir) / STATE_NAME
     tmp = path.with_suffix(".tmp")
     text = json.dumps({"datenstand": data_state, "version": version, "seit": now.isoformat(timespec="seconds")})
-    tmp.write_text(text + "\n", encoding="utf-8")
+    # on disk before the rename, and the rename itself on disk afterwards: after a power cut the file is either the
+    # old or the new one - never empty (an empty file stops the start, see prepare)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
+    _fsync_dir(path.parent)
+
+
+def _fsync_dir(folder):
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass  # not every file system can sync a folder
+    finally:
+        os.close(fd)
 
 
 def _has_data(data_dir):
@@ -104,6 +136,13 @@ def backup(data_dir, version, now=None, keep=KEEP_BACKUPS):
     return target
 
 
+def _newest_backup(data_dir):
+    folder = Path(data_dir) / BACKUP_DIR_NAME
+    if not folder.is_dir():
+        return None
+    return max((p for p in folder.iterdir() if _BACKUP_RE.match(p.name)), key=lambda p: p.name[-22:], default=None)
+
+
 def find_backup(data_dir, version):
     """Newest backup created when switching to <version> (the data state before it)."""
     folder = Path(data_dir) / BACKUP_DIR_NAME
@@ -118,6 +157,53 @@ def prepare(data_dir=DATA_DIR, version=VERSION, data_state=DATA_STATE, migration
     migrations = MIGRATIONS if migrations is None else migrations
     data_dir = Path(data_dir)
     state = read_state(data_dir)
+    state_file = data_dir / STATE_NAME
+    if state is None and (state_file.exists() or state_file.is_symlink()):
+        # Only a MISSING file means "data from before 2.0". An empty or broken one (power cut, disk full, edited by
+        # hand) must not be overwritten: the data may come from a newer version - the protection would be skipped.
+        newest = _newest_backup(data_dir)
+        restore = (
+            f"sh update.sh --restore data/{BACKUP_DIR_NAME}/{newest.name}"
+            if newest
+            else f"sh update.sh --restore data/{BACKUP_DIR_NAME}/<Sicherung>"
+        )
+        raise DataStateUnreadable(
+            f"data/{STATE_NAME} ist leer oder nicht lesbar. Diese Version {version} startet deshalb nicht: ohne den "
+            "Datenstand ist nicht zu erkennen, ob die Daten von einer neueren Version stammen, und sie würden "
+            f"überschrieben. Entweder eine Sicherung zurückspielen ({restore}) oder - nur wenn sicher ist, dass die "
+            f"Daten zu dieser Version passen - die Datei data/{STATE_NAME} löschen; sie wird beim nächsten Start neu "
+            "angelegt (vorher wird data/ gesichert)."
+        )
+    # A switch to ANOTHER version was started and not finished (migration crashed): the data may be half-migrated.
+    # Neither back it up as a clean state nor run on it.
+    pending = data_dir / PENDING_NAME
+    try:
+        pending_version = pending.read_text(encoding="utf-8").strip() or "?"  # empty: started, version unknown
+    except FileNotFoundError:
+        pending_version = ""
+    except (OSError, ValueError):
+        pending_version = "?"
+    if pending_version and pending_version != version:
+        found = find_backup(data_dir, pending_version)
+        where = f"data/{BACKUP_DIR_NAME}"
+        restore = (
+            f"die Sicherung von vor dem Wechsel zurückspielen: sh update.sh --restore {where}/{found.name}"
+            if found
+            else f"eine Sicherung aus {where} von vor dem Wechsel zurückspielen (sh update.sh --restore)"
+        )
+        log.critical(
+            "Der Wechsel auf Version %s wurde nicht abgeschlossen (Migration abgebrochen) - die Daten sind womöglich "
+            "nur zum Teil umgestellt. Version %s startet deshalb nicht.",
+            pending_version,
+            version,
+        )
+        raise SwitchUnfinished(
+            f"Der Wechsel auf Version {pending_version} wurde nicht abgeschlossen (data/{PENDING_NAME} ist noch da), "
+            f"die Daten sind womöglich nur zum Teil umgestellt. Diese Version {version} startet deshalb nicht. "
+            f"Entweder wieder {pending_version} verwenden (SAMONBOARDING_VERSION in der .env), damit der Wechsel "
+            f"abgeschlossen wird, oder {restore}. Nur wenn sicher ist, dass die Daten in Ordnung sind: "
+            f"data/{PENDING_NAME} löschen."
+        )
     if state is None:
         if not _has_data(data_dir):
             write_state(data_dir, version, data_state, now)
@@ -138,15 +224,12 @@ def prepare(data_dir=DATA_DIR, version=VERSION, data_state=DATA_STATE, migration
             f"{stored_version} oder neuer verwenden (SAMONBOARDING_VERSION in der .env) oder {restore}."
         )
     if stored_version == version and stored == data_state:
+        # finished (only the marker was left, e.g. a crash right after the last step)
+        pending.unlink(missing_ok=True)
         return "unverändert"
     # If a switch to this version was started but never finished (migration crashed, restart loop), keep the
     # backup from back then: otherwise half-migrated data would be backed up and, after KEEP_BACKUPS restarts,
     # the clean backup would be pruned
-    pending = data_dir / PENDING_NAME
-    try:
-        pending_version = pending.read_text(encoding="utf-8").strip()
-    except OSError:
-        pending_version = ""
     found = find_backup(data_dir, version) if pending_version == version else None
     if found:
         saved = found

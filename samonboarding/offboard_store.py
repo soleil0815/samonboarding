@@ -66,6 +66,12 @@ def _db():
             conn.close()
 
 
+def create():
+    """Creates the database (and its table) if it does not exist yet."""
+    with _db():
+        pass
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 

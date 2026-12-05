@@ -11,6 +11,7 @@ from email.message import EmailMessage
 from email.utils import formataddr, formatdate
 
 from .config import SMTP_CONFIG_FILE, default_smtp_config
+from .config import SMTP_TLS_MODES as TLS_MODES
 from .config import SMTP_UNENCRYPTED as UNENCRYPTED
 from .i18n import current_lang
 from .i18n import tr as translate
@@ -114,6 +115,11 @@ def smtp_send(cfg, recipient_email, subject, body_text, body_html=None):
         msg.add_alternative(body_html, subtype="html")
 
     mode = cfg.get("tlsMode") or "Auto"
+    if mode not in TLS_MODES:
+        # edited by hand or from an older version: an unknown mode must never mean "plain text" - it is "Auto"
+        # (STARTTLS required, otherwise nothing is sent)
+        log.warning("Unbekannter TLS-Modus %r in smtp_config.json - es gilt 'Auto' (STARTTLS erforderlich)", mode)
+        mode = "Auto"
     host, port = cfg["host"], int(cfg["port"])
     try:
         if mode == "SSL/TLS":

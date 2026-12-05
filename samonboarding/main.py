@@ -59,7 +59,19 @@ def _restrict_data_files():
 @asynccontextmanager
 async def _lifespan(app):
     """At startup: log to the database, import the old audit.log, apply retention periods (daily, GDPR)."""
+    try:
+        damaged = reports.check_databases()  # before the log handler: it writes into reports.db
+    except Exception as e:
+        damaged = []
+        log.error("Datenbanken konnten nicht geprueft werden: %s", e)
     reports.install_log_handler()
+    for path, moved in damaged:
+        log.critical(
+            "Datenbank %s war beschaedigt und wurde als %s beiseitegelegt - eine neue, leere Datenbank ist angelegt. "
+            "Die bisherigen Eintraege stehen nur noch in dieser Datei und in den Sicherungen unter data/backups.",
+            os.path.basename(path),
+            os.path.basename(moved),
+        )
     _restrict_data_files()
     cert = {"1": "selbstsigniert", "0": "eigenes Zertifikat"}.get(
         os.environ.get("SAMONBOARDING_TLS_SELF_SIGNED", ""), ""

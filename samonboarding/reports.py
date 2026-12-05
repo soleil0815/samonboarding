@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from . import config
-from .storage import restrict
+from .storage import restrict, set_aside_corrupt_sqlite
 
 log = logging.getLogger(__name__)
 _lock = threading.RLock()
@@ -71,6 +71,27 @@ def _db():
         finally:
             conn.close()
             _state.busy = outer_busy
+
+
+def check_databases():
+    """At startup: a damaged reports.db or offboarding.db ("file is not a database") made every audit entry fail
+    silently and the reports page answer with an error. The damaged file is set aside as <name>.corrupt-<time> and a
+    new, empty one is created. Returns [(file, set aside as), ...]; the caller logs them (after the log handler is
+    attached, so the message also lands in the new database)."""
+    from . import offboard_store  # late: offboard_store is not needed for the rest of this module
+
+    out = []
+    for path, create in ((config.REPORTS_DB_FILE, _create), (config.OFFBOARD_DB_FILE, offboard_store.create)):
+        moved = set_aside_corrupt_sqlite(path)
+        if moved:
+            create()
+            out.append((path, moved))
+    return out
+
+
+def _create():
+    with _db():
+        pass
 
 
 def _stamp(ts=None):
@@ -346,8 +367,23 @@ def _legacy_files():
     return [p for p in [*rotated, base] if os.path.isfile(p)]
 
 
+IMPORTED_SUFFIX = ".uebernommen"  # renamed BEFORE the insert: a file that cannot be removed is never imported twice
+
+
+def _remove_imported():
+    """Files of an earlier import that could not be removed then (they are in the database already)."""
+    base = config.AUDIT_LOG_FILE
+    for path in [f"{base}.{n}{IMPORTED_SUFFIX}" for n in range(9, 0, -1)] + [base + IMPORTED_SUFFIX]:
+        if os.path.isfile(path) and not os.path.islink(path):
+            try:
+                os.remove(path)
+            except OSError as e:
+                log.warning("Uebernommenes altes Audit-Log %s konnte nicht entfernt werden: %s", path, e)
+
+
 def import_legacy_audit():
     """Imports audit.log (+ .1 ... ) into the database and removes the files afterwards. Returns the count."""
+    _remove_imported()
     files = _legacy_files()
     if not files:
         return 0
@@ -360,6 +396,11 @@ def import_legacy_audit():
                     continue
                 try:
                     entry = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(entry, dict):  # a JSON value that is not an entry (number, text, list): skipped
+                    continue
+                try:
                     ts = datetime.fromisoformat(str(entry.pop("ts")))
                 except (ValueError, KeyError, TypeError):
                     continue
@@ -369,12 +410,26 @@ def import_legacy_audit():
                 target, ok = entry.pop("target", ""), entry.pop("ok", True)
                 local, utc = ts.isoformat(timespec="seconds"), ts.astimezone(timezone.utc).isoformat(timespec="seconds")
                 rows.append((local, utc, actor, action, target, 1 if ok else 0, json.dumps(entry, ensure_ascii=False)))
-    with _db() as conn:
-        conn.executemany(
-            "INSERT INTO audit (ts, ts_utc, actor, action, target, ok, details) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            rows,
-        )
-    for path in files:
-        os.remove(path)
+    # set the files aside first: if removing them fails later, the next start does not import them a second time
+    moved = []
+    try:
+        for path in files:
+            os.replace(path, path + IMPORTED_SUFFIX)
+            moved.append(path)
+    except OSError:
+        for path in moved:
+            os.replace(path + IMPORTED_SUFFIX, path)
+        raise
+    try:
+        with _db() as conn:
+            conn.executemany(
+                "INSERT INTO audit (ts, ts_utc, actor, action, target, ok, details) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+    except Exception:
+        for path in moved:  # nothing was written: next start tries again
+            os.replace(path + IMPORTED_SUFFIX, path)
+        raise
+    _remove_imported()
     log.info("Altes Audit-Log uebernommen: %s Eintraege aus %s Datei(en), Dateien entfernt", len(rows), len(files))
     return len(rows)
