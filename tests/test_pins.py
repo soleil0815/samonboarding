@@ -4,6 +4,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -436,7 +437,11 @@ class TrivyTests(unittest.TestCase):
             "# Kopf\n\n# libfoo: nur im Druckdienst, der nie laeuft - geprueft 2026-10-25\nCVE-2026-1 exp:2027-01-31\n"
         )
         self.assertEqual(pins.trivyignore_problems(good, today), [])
-        self.assertEqual(pins.trivyignore_problems((ROOT / ".trivyignore").read_text(encoding="utf-8"), today), [])
+        # the repository's own file: checked on the day of its newest automatic entry (they start on real days;
+        # whether they have expired is the job of the scan, not of this test)
+        own = (ROOT / ".trivyignore").read_text(encoding="utf-8")
+        days = [dt.date.fromisoformat(d) for d in re.findall(r"# automatic (\d{4}-\d{2}-\d{2})", own)]
+        self.assertEqual(pins.trivyignore_problems(own, max([today, *days])), [])
         problems = pins.trivyignore_problems(
             "# Grund\nCVE-2026-1\n\nCVE-2026-2 exp:2027-01-31\n# Grund\nCVE-3 exp:2028-06-01\n", today
         )
