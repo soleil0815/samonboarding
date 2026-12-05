@@ -4,6 +4,7 @@ import datetime as dt
 import io
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -235,10 +236,125 @@ class TagTests(unittest.TestCase):
         self.assertEqual((result["action"], result["tag"], result["commit"]), ("publish", "1.48.0-s1", False))
 
     def test_security_update_never_publishes_an_unreleased_version(self):
-        """Code audit 2026-11b: VERSION 1.48.0 is merged but not released yet - patch day must wait for the release."""
-        for changed in (True, False):
-            result = pins.plan("security-update", changed, ["1.47.1", "1.47.1-s1"], self.root)
-            self.assertEqual((result["action"], result["commit"]), ("nothing", False))
+        """Code audit 2026-11b: VERSION 1.48.0 is merged but not released yet - patch day must wait for the release.
+        CI hardening 2026-12: renewed pins are tested and committed (action pins), but never published."""
+        result = pins.plan("security-update", True, ["1.47.1", "1.47.1-s1"], self.root)
+        self.assertEqual((result["action"], result["commit"], result["latest"]), ("pins", False, False))
+        self.assertFalse(result["minor_latest"])
+        result = pins.plan("security-update", False, ["1.47.1", "1.47.1-s1"], self.root)
+        self.assertEqual((result["action"], result["commit"]), ("nothing", False))
+
+    def test_security_update_only_for_the_same_program(self):
+        """CI hardening 2026-12: code changed since the published version -> refused (needs VERSION and a release)."""
+        self.assertEqual(pins.plan("security-update", True, ["1.48.0"], self.root, [])["action"], "publish")
+        with self.assertRaises(pins.PinError) as caught:
+            pins.plan("security-update", True, ["1.48.0"], self.root, ["samonboarding/app.py"])
+        self.assertIn("Raise VERSION", str(caught.exception))
+        self.assertIn("samonboarding/app.py", str(caught.exception))
+        with self.assertRaises(pins.PinError):
+            pins.plan("security-update", False, ["1.48.0"], self.root, ["Dockerfile"])
+        # a release is not affected
+        self.assertEqual(
+            pins.plan("release", False, ["1.47.1"], self.root, ["samonboarding/app.py"])["action"], "publish"
+        )
+
+    def test_program_files(self):
+        for path in ("samonboarding/app.py", "Dockerfile", "requirements.in", ".dockerignore", "docker-compose.yml",
+                     "samonboarding/web/manual/HANDBUCH.md", "update.sh"):  # fmt: skip
+            self.assertTrue(pins.is_program_file(path), path)
+        for path in ("requirements.txt", "os-packages.lock", "images.lock", "package-lock.json", "package.json",
+                     ".trivyignore", "CHANGELOG.md", "CHANGELOG.de.md", "README.de.md", "docs/images/start.png",
+                     ".github/workflows/build.yml", "scripts/pins.py", "tests/test_pins.py"):  # fmt: skip
+            self.assertFalse(pins.is_program_file(path), path)
+
+    def git(self, *args):
+        import subprocess
+
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@example.invalid")  # fmt: skip
+        done = subprocess.run(["git", *args], cwd=self.root, env=env, capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    @unittest.skipUnless(shutil.which("git"), "git is not in the image")
+    def test_program_changes_since_the_published_commit(self):
+        self.git("init", "-q")
+        (self.root / "requirements.txt").write_text("a==1\n", encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "release")
+        published = self.git("rev-parse", "HEAD")
+        (self.root / "requirements.txt").write_text("a==2\n", encoding="utf-8")
+        (self.root / "CHANGELOG.de.md").write_text("x\n", encoding="utf-8")
+        self.git("commit", "-q", "-am", "security update")
+        self.assertEqual(pins.program_changes_since(published, root=self.root), [])
+        (self.root / "samonboarding" / "config.py").write_text('VERSION = "1.48.0"\nX = 1\n', encoding="utf-8")
+        self.git("commit", "-q", "-am", "code")
+        self.assertEqual(pins.program_changes_since(published, root=self.root), ["samonboarding/config.py"])
+        with self.assertRaises(pins.PinError):
+            pins.program_changes_since("0" * 40, root=self.root)
+        # without a revision label: the tag of the release
+        self.git("tag", "v1.48.0", published)
+        with mock.patch.object(pins, "image_revision", lambda image, tag: None):
+            self.assertEqual(pins.published_revision("ghcr.io/x/y", "1.48.0", self.root), published)
+            self.assertIsNone(pins.published_revision("ghcr.io/x/y", "1.49.0", self.root))
+
+    def test_plan_command_refuses_a_changed_program(self):
+        with (
+            mock.patch.object(pins, "registry_tags", lambda image: ["1.48.0"]),
+            mock.patch.object(pins, "program_version", lambda root=None: "1.48.0"),
+            mock.patch.object(pins, "published_revision", lambda image, version: "a" * 40),
+            mock.patch.object(pins, "program_changes_since", lambda rev: ["samonboarding/app.py"]),
+            mock.patch.object(pins, "ROOT", self.root),
+        ):
+            code, _, err = run_main("plan", "--mode", "security-update", "--changed", "true", "--image", "ghcr.io/x/y")
+            self.assertEqual(code, 1)
+            self.assertIn("Security update refused", err)
+            self.assertEqual(run_main("plan", "--mode", "release", "--image", "ghcr.io/x/y")[0], 0)  # skip
+            with mock.patch.object(pins, "published_revision", lambda image, version: None):
+                code, _, err = run_main("plan", "--mode", "security-update", "--changed", "true", "--image", "i")
+            self.assertEqual(code, 1)
+            self.assertIn("is unknown", err)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not in the image")
+    def test_bundle_of_a_dry_run_is_the_diff(self):
+        """CI hardening 2026-12: only the differences go into the notices (the hashed files would not fit)."""
+        import base64
+        import gzip
+        import re
+
+        self.git("init", "-q")
+        (self.root / "requirements.txt").write_text("a==1 \\\n    --hash=sha256:" + "a" * 64 + "\n" * 2000)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "base")
+        with mock.patch.object(pins, "ROOT", self.root), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            self.assertIn("no change", run_main("bundle")[1])
+            (self.root / "requirements.txt").write_text("a==2 \\\n    --hash=sha256:" + "b" * 64 + "\n" * 2000)
+            code, out, _ = run_main("bundle")
+        self.assertEqual(code, 0)
+        parts = re.findall(r"^::notice title=pins bundle \d+/\d+ \(git diff, gzip, base64\)::(.*)$", out, re.M)
+        self.assertEqual(len(parts), 1)
+        diff = gzip.decompress(base64.b64decode("".join(parts))).decode()
+        self.assertIn("-a==1", diff)
+        self.assertIn("+a==2", diff)
+
+    def test_revision_label_of_the_published_image(self):
+        index = {"manifests": [{"digest": "sha256:arm", "platform": {"os": "linux", "architecture": "arm64"}},
+                               {"digest": "sha256:amd", "platform": {"os": "linux", "architecture": "amd64"}},
+                               {"digest": "sha256:att", "platform": {"os": "unknown", "architecture": "unknown"}}]}  # fmt: skip
+        blobs = {
+            "https://ghcr.io/v2/x/y/manifests/1.48.0": index,
+            "https://ghcr.io/v2/x/y/manifests/sha256:amd": {"config": {"digest": "sha256:cfg"}},
+            "https://ghcr.io/v2/x/y/blobs/sha256:cfg": {"config": {"Labels": {pins.REVISION_LABEL: "c" * 40}}},
+        }
+        seen = []
+
+        def get(url, headers):
+            seen.append(url)
+            return json.dumps(blobs[url]).encode()
+
+        self.assertEqual(pins.image_revision("ghcr.io/X/y", "1.48.0", get), "c" * 40)
+        self.assertNotIn("https://ghcr.io/v2/x/y/manifests/sha256:arm", seen)  # the amd64 part
+        blobs["https://ghcr.io/v2/x/y/blobs/sha256:cfg"] = {"config": {"Labels": {pins.REVISION_LABEL: "main"}}}
+        self.assertIsNone(pins.image_revision("ghcr.io/x/y", "1.48.0", get))
 
     def test_tag_x_y_for_newest_of_series(self):
         result = pins.plan("security-update", True, ["1.48.0"], self.root)
@@ -406,7 +522,7 @@ class TemporaryExceptionTests(unittest.TestCase):
 
     def needed(self, *vulns):
         found = pins.trivy_vulns(report(*vulns))
-        return pins.auto_needed({"kept": {}, "expired": {}, "new": {v["id"]: [v] for v in found}})
+        return pins.auto_needed({"kept": {}, "expired": {}, "new": {(v["id"], v["pkg"]): [v] for v in found}})
 
     def test_new_exception_high_14_critical_7_days(self):
         text = pins.apply_auto_exceptions(HEAD + "\n" + MANUAL, self.needed(ZSTD, SSL), self.today)
@@ -425,12 +541,18 @@ class TemporaryExceptionTests(unittest.TestCase):
         later = pins.apply_auto_exceptions(first, self.needed(ZSTD), self.today + dt.timedelta(days=10))
         self.assertEqual(later, first)  # same date, same reason - the time limit is never extended
         fixed = pins.apply_auto_exceptions(first, {}, self.today + dt.timedelta(days=3))
-        self.assertEqual(fixed.strip(), HEAD.strip())  # fix in the build: entry gone
+        self.assertEqual(pins.active_auto_exceptions(fixed, self.today), [])  # fix in the build: entry gone …
+        self.assertEqual(  # … but its dates are remembered (history)
+            [(h["id"], h["pkg"], h["since"], h["exp"]) for h in pins.history_records(fixed)],
+            [("CVE-Z", "libzstd1", self.today, dt.date(2026, 12, 9))],
+        )
+        self.assertEqual(pins.trivyignore_problems(fixed, self.today), [])
         after = pins.apply_auto_exceptions(first, self.needed(ZSTD), self.today + dt.timedelta(days=15))
         self.assertEqual(after, first)  # expired but still found: stays as it is (never a fresh date), scan stops
         on_expiry_day = self.today + dt.timedelta(days=14)
         groups = pins.classify_vulns(pins.trivy_vulns(report(ZSTD)), pins.trivyignore_entries(first), on_expiry_day)
-        self.assertEqual(set(groups["expired"]), {"CVE-Z"})  # like Trivy: from the expiry date on it counts again
+        # like Trivy: from the expiry date on it counts again
+        self.assertEqual(set(groups["expired"]), {("CVE-Z", "libzstd1")})
         self.assertEqual(pins.apply_auto_exceptions(first, pins.auto_needed(groups), on_expiry_day), first)
         manual_expired = HEAD + "\n# geprueft\nCVE-Z exp:2026-11-01\n"
         self.assertNotIn("automatic", pins.apply_auto_exceptions(manual_expired, self.needed(ZSTD), self.today))
@@ -444,7 +566,7 @@ class TemporaryExceptionTests(unittest.TestCase):
         entry = pins.trivyignore_entries(raised)[0]
         self.assertEqual((entry["exp"], entry["severity"]), (dt.date(2026, 12, 2), "CRITICAL"))  # 7 days from the start
         self.assertEqual(pins.trivyignore_problems(raised, self.today), [])
-        extended = first.replace("CVE-Z exp:2026-12-09", "CVE-Z exp:2027-06-01")
+        extended = first.replace("CVE-Z pkg:libzstd1 exp:2026-12-09", "CVE-Z pkg:libzstd1 exp:2027-06-01")
         self.assertIn("longer than 14 days", pins.trivyignore_problems(extended, self.today)[0])
         by_hand_below = first + "\n# geprueft\nCVE-Q exp:2027-01-01\n"
         self.assertIn("move it above", pins.trivyignore_problems(by_hand_below, self.today)[0])
@@ -460,11 +582,12 @@ class TemporaryExceptionTests(unittest.TestCase):
             pins.trivy_vulns(report(ZSTD, SSL, PYPKG)), pins.trivyignore_entries(text), self.today
         )
         self.assertEqual(
-            (set(groups["kept"]), set(groups["expired"]), set(groups["new"])), ({"CVE-Z"}, {"CVE-S"}, set())
+            (set(groups["kept"]), set(groups["expired"]), set(groups["new"])),
+            ({("CVE-Z", "libzstd1")}, {("CVE-S", "libssl3t64")}, set()),
         )
         later = self.today + dt.timedelta(days=15)
         groups = pins.classify_vulns(pins.trivy_vulns(report(ZSTD)), pins.trivyignore_entries(text), later)
-        self.assertEqual(set(groups["expired"]), {"CVE-Z"})
+        self.assertEqual(set(groups["expired"]), {("CVE-Z", "libzstd1")})
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -491,7 +614,7 @@ class TemporaryExceptionTests(unittest.TestCase):
         code, out, _ = self.scan(HEAD, [ZSTD], "--auto-out", str(out_file))
         self.assertEqual(code, 0)
         self.assertIn("temporary exception", out)
-        self.assertEqual(json.loads(out_file.read_text())["CVE-Z"]["severity"], "HIGH")
+        self.assertEqual(json.loads(out_file.read_text())["CVE-Z libzstd1"]["severity"], "HIGH")
         # an expired exception always stops - also the security update
         expired = pins.apply_auto_exceptions(HEAD, self.needed(ZSTD), self.today - dt.timedelta(days=20))
         code, _, err = self.scan(expired, [ZSTD], "--auto-out", str(out_file))
@@ -553,14 +676,228 @@ class TemporaryExceptionTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("2 automatic temporary exception(s)", out)
             text = (root / ".trivyignore").read_text(encoding="utf-8")
-            self.assertIn("CVE-Z exp:", text)
-            self.assertIn("CVE-S exp:", text)
+            self.assertIn("CVE-Z pkg:libzstd1 exp:", text)
+            self.assertIn("CVE-S pkg:libssl3t64 exp:", text)
             notes = pins.release_notes("2.11.0", "ghcr.io/x/samonboarding", root)
             self.assertIn("Temporary exceptions", notes)
             self.assertIn("CVE-S", notes)
             code, out, _ = run_main("trivyignore-auto")  # nothing found any more: removed
-            self.assertNotIn("CVE-", (root / ".trivyignore").read_text(encoding="utf-8"))
+            self.assertEqual(pins.active_auto_exceptions((root / ".trivyignore").read_text(encoding="utf-8")), [])
             self.assertNotIn("Temporary exceptions", pins.release_notes("2.11.0", "ghcr.io/x/samonboarding", root))
+
+
+class ExceptionHistoryTests(unittest.TestCase):
+    """CI hardening 2026-12: a time limit per (CVE, package), remembered after the fix, never restarted."""
+
+    today = dt.date(2026, 11, 25)
+    needed = TemporaryExceptionTests.needed
+
+    def test_a_finding_that_comes_back_keeps_its_old_time_limit(self):
+        first = pins.apply_auto_exceptions(HEAD, self.needed(ZSTD), self.today)
+        gone = pins.apply_auto_exceptions(first, {}, self.today + dt.timedelta(days=1))  # fixed for a day
+        back = pins.apply_auto_exceptions(gone, self.needed(ZSTD), self.today + dt.timedelta(days=5))
+        entry = pins.active_auto_exceptions(back, self.today)[0]
+        self.assertEqual((entry["since"], entry["exp"]), (self.today, dt.date(2026, 12, 9)))  # not a fresh window
+        self.assertEqual(pins.history_records(back), [])  # active again, not twice
+        late = pins.apply_auto_exceptions(gone, self.needed(ZSTD), self.today + dt.timedelta(days=30))
+        self.assertEqual(pins.trivyignore_entries(late)[0]["exp"], dt.date(2026, 12, 9))  # expired: scan stops
+        groups = pins.classify_vulns(
+            pins.trivy_vulns(report(ZSTD)), [], self.today + dt.timedelta(days=30), pins.history_records(gone)
+        )
+        self.assertEqual(set(groups["expired"]), {("CVE-Z", "libzstd1")})
+        groups = pins.classify_vulns(
+            pins.trivy_vulns(report(ZSTD)), [], self.today + dt.timedelta(days=2), pins.history_records(gone)
+        )
+        self.assertEqual(set(groups["kept"]), {("CVE-Z", "libzstd1")})  # still within its one window
+
+    def test_history_is_forgotten_90_days_after_expiry(self):
+        first = pins.apply_auto_exceptions(HEAD, self.needed(ZSTD), self.today)
+        gone = pins.apply_auto_exceptions(first, {}, self.today)
+        exp = dt.date(2026, 12, 9)
+        kept = pins.apply_auto_exceptions(gone, {}, exp + dt.timedelta(days=pins.HISTORY_DAYS))
+        self.assertEqual(len(pins.history_records(kept)), 1)
+        pruned = pins.apply_auto_exceptions(gone, {}, exp + dt.timedelta(days=pins.HISTORY_DAYS + 1))
+        self.assertEqual(pins.history_records(pruned), [])
+        self.assertEqual(pruned.strip(), HEAD.strip())
+
+    def test_per_package(self):
+        """An exception for libzstd1 does not cover another package with the same CVE."""
+        valid = pins.apply_auto_exceptions(HEAD, self.needed(ZSTD), self.today)
+        other = dict(ZSTD, PkgName="zstd")
+        groups = pins.classify_vulns(pins.trivy_vulns(report(ZSTD, other)), pins.trivyignore_entries(valid), self.today)
+        self.assertEqual(set(groups["kept"]), {("CVE-Z", "libzstd1")})
+        self.assertEqual(set(groups["new"]), {("CVE-Z", "zstd")})
+        both = pins.apply_auto_exceptions(valid, self.needed(ZSTD, other), self.today + dt.timedelta(days=4))
+        entries = {e["pkg"]: e for e in pins.trivyignore_entries(both)}
+        self.assertEqual(entries["libzstd1"]["exp"], dt.date(2026, 12, 9))  # unchanged
+        self.assertEqual(entries["zstd"]["exp"], dt.date(2026, 12, 13))  # its own window
+        # an older entry without pkg still covers every package (and keeps its dates)
+        legacy = HEAD + "\n" + pins.AUTO_HEADER + "\n\n# automatic 2026-11-25: HIGH libzstd1 x\nCVE-Z exp:2026-12-09\n"
+        groups = pins.classify_vulns(pins.trivy_vulns(report(other)), pins.trivyignore_entries(legacy), self.today)
+        self.assertEqual(set(groups["kept"]), {("CVE-Z", "zstd")})
+        renewed = pins.apply_auto_exceptions(legacy, self.needed(other), self.today + dt.timedelta(days=3))
+        self.assertIn("CVE-Z pkg:zstd exp:2026-12-09", renewed)
+
+    def test_check_refuses_future_dates_and_hand_edits_against_the_base(self):
+        base = pins.apply_auto_exceptions(HEAD, self.needed(ZSTD), self.today)
+        later = self.today + dt.timedelta(days=2)
+        self.assertEqual(pins.trivyignore_problems(base, later, base=base), [])
+        future = base.replace("# automatic 2026-11-25:", "# automatic 2026-11-30:")
+        self.assertIn("starts in the future", " ".join(pins.trivyignore_problems(future, later)))
+        moved = base.replace("# automatic 2026-11-25:", "# automatic 2026-11-26:").replace(
+            "exp:2026-12-09", "exp:2026-12-10"
+        )
+        self.assertEqual(pins.trivyignore_problems(moved, later), [])  # alone it looks fine …
+        problems = " ".join(pins.trivyignore_problems(moved, later, base=base))
+        self.assertIn("first date changed", problems)  # … but not compared with main
+        removed = pins.apply_auto_exceptions(base, {}, later)
+        self.assertEqual(pins.trivyignore_problems(removed, later, base=base), [])  # fixed: moved to the history
+        by_hand = HEAD
+        self.assertIn("removed by hand", " ".join(pins.trivyignore_problems(by_hand, later, base=base)))
+        self.assertIn("removed by hand", " ".join(pins.trivyignore_problems(by_hand, later, base=removed)))
+        forgotten = self.today + dt.timedelta(days=14 + pins.HISTORY_DAYS + 1)
+        self.assertEqual(pins.trivyignore_problems(by_hand, forgotten, base=removed), [])
+        raised = pins.apply_auto_exceptions(base, self.needed(dict(ZSTD, Severity="CRITICAL")), later)
+        self.assertEqual(pins.trivyignore_problems(raised, later, base=base), [])  # shorter: allowed
+        back = pins.apply_auto_exceptions(removed, self.needed(ZSTD), later)
+        self.assertEqual(pins.trivyignore_problems(back, later, base=removed), [])
+        manual_pkg = HEAD + "\n# geprueft\nCVE-M pkg:libfoo exp:2027-03-01\n"
+        self.assertIn("only in the automatic part", " ".join(pins.trivyignore_problems(manual_pkg, self.today)))
+
+    def test_check_command_compares_with_the_base_revision(self):
+        base = pins.apply_auto_exceptions(HEAD, self.needed(ZSTD), self.today)
+        extended = base.replace("exp:2026-12-09", "exp:2026-12-08").replace(
+            "# automatic 2026-11-25", "# automatic 2026-11-24"
+        )
+        with (
+            mock.patch.object(pins, "read_text", lambda name, root=None: extended),
+            mock.patch.object(pins, "git_show", lambda rev, name: base),
+            mock.patch.object(pins, "git_rev_exists", lambda rev: True),
+        ):
+            self.assertEqual(run_main("trivyignore-check")[0], 0)
+            code, _, err = run_main("trivyignore-check", "--base", "HEAD^1")
+        self.assertEqual(code, 1)
+        self.assertIn("first date changed", err)
+        with mock.patch.object(pins, "git_rev_exists", lambda rev: False):
+            code, _, err = run_main("trivyignore-check", "--base", "HEAD^1")
+        self.assertEqual(code, 1)
+        self.assertIn("fetch-depth", err)
+
+
+class ExpiredExceptionTests(unittest.TestCase):
+    """CI hardening 2026-12: one expired exception must not block every other security fix."""
+
+    today = dt.date(2026, 11, 25)
+    needed = TemporaryExceptionTests.needed
+    setUp = TemporaryExceptionTests.setUp
+    tearDown = TemporaryExceptionTests.tearDown
+    fake_trivy = TrivyTests.fake_trivy
+    scan = TemporaryExceptionTests.scan
+
+    def baseline(self, *keys, scanned=True):
+        path = Path(self.tmp.name) / "baseline.json"
+        path.write_text(json.dumps({"scanned": scanned, "findings": [list(k) for k in keys]}), encoding="utf-8")
+        return str(path)
+
+    @unittest.skipIf(os.name != "posix", "nur unter Linux")
+    def test_published_anyway_when_no_worse_than_the_published_image(self):
+        expired = pins.apply_auto_exceptions(HEAD, self.needed(ZSTD), self.today - dt.timedelta(days=20))
+        out = Path(self.tmp.name) / "auto.json"
+        gone = Path(self.tmp.name) / "expired.json"
+        same = self.baseline(("CVE-Z", "libzstd1"), ("CVE-S", "libssl3t64"))
+        code, out_text, _ = self.scan(
+            expired, [ZSTD], "--auto-out", str(out), "--baseline", same, "--expired-out", str(gone)
+        )
+        self.assertEqual(code, 0)
+        self.assertIn("Exception expired: CVE-Z (libzstd1)", out_text)
+        self.assertEqual(len(json.loads(gone.read_text())), 1)
+        code, _, err = run_main("expired-check", str(gone), str(Path(self.tmp.name) / "missing.json"))
+        self.assertEqual(code, 1)  # published, but the run stays red and names it
+        self.assertIn("CVE-Z libzstd1", err)
+        # the renewed image has something the published one has not: stop as before
+        for baseline in (self.baseline(("CVE-S", "libssl3t64")), self.baseline(scanned=False), str(out) + ".none"):
+            code, _, err = self.scan(expired, [ZSTD], "--auto-out", str(out), "--baseline", baseline)
+            self.assertEqual(code, 1, baseline)
+            self.assertIn("expired", err)
+        # strict scan (final image of a security update): a finding without any exception still stops
+        code, _, err = self.scan(expired, [ZSTD, SSL], "--baseline", same, "--expired-out", str(gone))
+        self.assertEqual(code, 1)
+        self.assertIn("CVE-S", err)
+        self.assertEqual(run_main("expired-check", str(Path(self.tmp.name) / "missing.json"))[0], 0)
+
+    @unittest.skipIf(os.name != "posix", "nur unter Linux")
+    def test_findings_out_for_the_baseline(self):
+        path = Path(self.tmp.name) / "findings.json"
+        code, _, _ = self.scan(HEAD, [ZSTD, SSL], "--report-only", "--findings-out", str(path))
+        self.assertEqual(code, 3)
+        self.assertEqual(pins.read_baseline(str(path)), {("CVE-Z", "libzstd1"), ("CVE-S", "libssl3t64")})
+        self.assertIsNone(pins.read_baseline(str(path) + ".missing"))
+
+
+class TrivyCommandTests(unittest.TestCase):
+    def test_no_config_from_the_working_directory_and_platform(self):
+        cmd = pins.trivy_command("published:arm64", "/tmp/i", "/tmp/o", "linux/arm64")
+        self.assertEqual(cmd[cmd.index("--config") + 1], "/dev/null")
+        self.assertEqual(cmd[cmd.index("--platform") + 1], "linux/arm64")
+        self.assertEqual(cmd[-1], "published:arm64")
+        self.assertNotIn("--platform", pins.trivy_command("x", "/tmp/i", "/tmp/o"))
+
+
+class HashTests(unittest.TestCase):
+    """CI hardening 2026-12: every Python package installed with --require-hashes."""
+
+    SDIST = "a" * 64
+    WHEEL = "b" * 64
+    LATER = "c" * 64
+
+    def fetch(self, files):
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            return {"urls": [{"filename": f, "digests": {"sha256": h}} for f, h in files]}, {}
+
+        return fetch, calls
+
+    def test_requirements_with_hash_lines(self):
+        text = f"# head\nfoo==1.0 \\\n    --hash=sha256:{self.SDIST} \\\n    --hash=sha256:{self.WHEEL}\nbar==2.0\n"
+        entries = pins.requirement_entries(text)
+        self.assertEqual(entries["foo"], ("foo", "1.0", [self.SDIST, self.WHEEL]))
+        self.assertEqual(entries["bar"], ("bar", "2.0", []))
+        self.assertEqual(pins.parse_requirements(text), {"foo": ("foo", "1.0"), "bar": ("bar", "2.0")})
+        self.assertEqual(pins.unhashed_requirements(text), ["bar==2.0"])
+        self.assertEqual(pins.python_constraints(text), "foo>=1.0,<2\nbar>=2.0,<3\n")
+
+    def test_hashes_from_pypi_kept_while_the_version_stays(self):
+        fetch, calls = self.fetch([("foo-1.0.tar.gz", self.SDIST), ("foo-1.0-py3-none-any.whl", self.WHEEL)])
+        first = pins.hashed_requirements(["foo==1.0"], "", fetch)
+        self.assertEqual(pins.requirement_entries(first)["foo"][2], [self.SDIST, self.WHEEL])
+        self.assertEqual(calls, ["https://pypi.org/pypi/foo/1.0/json"])
+        # a wheel uploaded later for the same version is never added on its own
+        fetch, calls = self.fetch([("foo-1.0.tar.gz", self.SDIST), ("foo-1.0-cp313-manylinux.whl", self.LATER)])
+        self.assertEqual(pins.hashed_requirements(["foo==1.0"], first, fetch), first)
+        self.assertEqual(calls, [])
+        newer = pins.hashed_requirements(["foo==1.1"], first, fetch)
+        self.assertIn(self.LATER, newer)  # a new version: its files as they are now
+        fetch, _ = self.fetch([])
+        with self.assertRaises(pins.PinError):
+            pins.hashed_requirements(["foo==1.2"], first, fetch)
+
+    def test_hand_written_file_keeps_comments_and_includes(self):
+        fetch, _ = self.fetch([("bar-2.0.tar.gz", self.SDIST)])
+        text = "# tools\n-r requirements.txt\nbar==2.0\n"
+        new = pins.rehash_requirements_file(text, fetch)
+        self.assertTrue(new.startswith("# tools\n-r requirements.txt\nbar==2.0 \\\n    --hash=sha256:" + self.SDIST))
+        self.assertEqual(pins.rehash_requirements_file(new, fetch), new)
+
+    def test_repository_files_fully_hashed(self):
+        for name in ("requirements.txt", "requirements-build.txt", "requirements-dev.txt"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertEqual(pins.unhashed_requirements(text), [], name)
+            self.assertGreater(len(pins.requirement_entries(text)), 1, name)
+        dev = pins.requirement_entries((ROOT / "requirements-dev.txt").read_text(encoding="utf-8"))
+        for tool in ("ruff", "pyright", "nodeenv"):  # pyright needs nodeenv (installed with --no-deps)
+            self.assertIn(tool, dev)
 
 
 class RunTests(unittest.TestCase):

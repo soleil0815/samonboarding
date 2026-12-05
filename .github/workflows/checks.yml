@@ -26,7 +26,7 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -50,8 +50,8 @@ jobs:
       - name: Vulnerability scan (Trivy)
         run: |
           hint="Remedy: look at today's security update (Actions -> Image). It starts every day by itself when the published image has a vulnerability with a fix. An expired temporary exception needs a decision by hand."
-          python3 scripts/pins.py scan published:amd64 --label "published :latest amd64" --hint "$hint"
-          python3 scripts/pins.py scan published:arm64 --label "published :latest arm64" --hint "$hint"
+          python3 scripts/pins.py scan published:amd64 --platform linux/amd64 --label "published :latest amd64" --hint "$hint"
+          python3 scripts/pins.py scan published:arm64 --platform linux/arm64 --label "published :latest arm64" --hint "$hint"
 
   base-support:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '29 6 * * 1'
@@ -60,7 +60,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 

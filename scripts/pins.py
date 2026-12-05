@@ -7,7 +7,8 @@ What is pinned (all files in the repository):
   images.lock          base images with fixed version AND digest, plus the Debian snapshot (DEBIAN_SNAPSHOT) from which
                        the Debian packages of the image are installed - same snapshot = exactly the same packages
   os-packages.lock     resulting list of all Debian packages in the image (name=version), checked on every build
-  requirements.txt     all Python packages including indirect ones (name==version)
+  requirements.txt     all Python packages including indirect ones (name==version, with the SHA-256 hashes of their
+                       files on PyPI - pip installs with --require-hashes)
   package.json / package-lock.json   npm packages for building the interface (not part of the finished image)
 
 "update" renews these versions, but only WITHIN the base:
@@ -18,6 +19,7 @@ Raising the base (new Debian, Python or Node series) is never done here - that i
 
 Commands (the GitHub workflows use them, they can also be run by hand):
   update                 renew all pins within the limits (needs docker and internet)
+  hash-requirements FILE...   add the PyPI hashes to hand-written requirements files (requirements-build/-dev.txt)
   build-args             print the --build-arg options from images.lock
   os-lock IMAGE --arch A [--check]   write the packages of a built image into os-packages.lock (or compare)
   changes [--base REV] [--out FILE]   what changed compared with REV (git), checks the limits
@@ -28,15 +30,18 @@ Commands (the GitHub workflows use them, they can also be run by hand):
   registry-tags IMAGE    published tags of ghcr.io/<owner>/<name> (token: GITHUB_TOKEN)
   test-image IMAGE       run the automatic tests inside the image
   smoke IMAGE            start the server in the image and query it via HTTPS
-  scan IMAGE [--auto-out F | --inherited-from REV | --report-only]
+  scan IMAGE [--auto-out F | --inherited-from REV | --report-only] [--platform P] [--baseline F] [--findings-out F]
                          vulnerability scan with trivy (from PATH), stops on HIGH/CRITICAL with a fix - except
                          for a valid temporary exception (see trivyignore-auto)
+  expired-check FILE...  red if a security update went out past an expired exception (scan --expired-out)
   trivyignore-auto FILE...   update the automatic temporary exceptions in .trivyignore from scan --auto-out files
-  plan --mode M --changed C --image I   decide: publish / skip / nothing, tag, :latest, commit
-  bundle                 dry run: renewed pin files as notices on the run page
+  plan --mode M --changed C --image I   decide: publish / pins / skip / nothing, tag, :latest, commit
+  image-revision IMAGE TAG   git commit a published image was built from (label org.opencontainers.image.revision)
+  bundle                 dry run: the renewed pins as a git diff in notices on the run page
   release-notes TAG --image I [--out F]   text of the GitHub release (changelog entry DE/EN)
   run TITLE -- COMMAND   run a step; on failure show the decisive lines (network problems: one retry)
-  trivyignore-check      every entry in .trivyignore needs a reason and an expiry date
+  trivyignore-check [--base REV]   every entry in .trivyignore needs a reason and an expiry date; the dates of
+                         automatic exceptions never change compared with REV
   eol                    how long Debian, Python and Node still get security updates (endoflife.date)
 """
 
@@ -212,15 +217,36 @@ def split_image(ref):
     return name, tag, digest
 
 
-def parse_requirements(text):
-    """name==version lines -> {normalized name: (name as written, version)}."""
-    out = {}
-    for line in text.splitlines():
-        line = line.split("#", 1)[0].strip()
-        if "==" in line:
-            name, version = line.split("==", 1)
-            out[normalize(name)] = (name.strip(), version.strip())
+HASH_RE = re.compile(r"--hash=sha256:([0-9a-f]{64})\b")
+
+
+def requirement_entries(text):
+    """name==version entries of a requirements file, also with '\\' continuation lines and --hash options ->
+    {normalized name: (name as written, version, [sha256 hashes])}."""
+    out, logical = {}, []
+    current = ""
+    for raw in text.splitlines():
+        line = raw.split(" #", 1)[0] if not raw.lstrip().startswith("#") else ""
+        if line.rstrip().endswith("\\"):
+            current += line.rstrip()[:-1] + " "
+            continue
+        logical.append(current + line)
+        current = ""
+    logical.append(current)
+    for line in logical:
+        line = line.strip()
+        if not line or line.startswith(("-", "#")):
+            continue
+        spec = line.split()[0]
+        if "==" in spec:
+            name, version = spec.split("==", 1)
+            out[normalize(name)] = (name.strip(), version.strip(), HASH_RE.findall(line))
     return out
+
+
+def parse_requirements(text):
+    """name==version lines (also with --hash continuation lines) -> {normalized name: (name as written, version)}."""
+    return {key: (name, version) for key, (name, version, _hashes) in requirement_entries(text).items()}
 
 
 def normalize(name):
@@ -272,8 +298,95 @@ def requirements_header(req_in_text):
         "# Exact lock list of all Python packages (including dependencies) for reproducible builds.\n"
         "# Renewed by scripts/pins.py within the limits (same major version, below 1.0 same minor version) and\n"
         "# checked with the test suite in the image. Do not edit by hand.\n"
+        "# Every package with the SHA-256 hashes of its files on PyPI: installed with --require-hashes, so a changed\n"
+        "# or replaced file stops the build. The hashes of a version are taken once and kept while it stays.\n"
         f"# requirements.in: {digest}\n"
     )
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Hashes of the Python packages (PyPI): pip installs with --require-hashes
+# ---------------------------------------------------------------------------------------------------------------------
+PYPI_JSON = "https://pypi.org/pypi/{name}/{version}/json"
+# Always built from the source (sdist) - PyPI has no Linux wheels for them; a wheel uploaded later must never
+# replace the source build: pip --no-binary for these
+SOURCE_ONLY = ("gssapi", "krb5")
+
+
+def pypi_hashes(name, version, fetch=None):
+    """SHA-256 of every file of name==version on PyPI (sdist and all wheels, any platform: pip picks one of them)."""
+    fetch = fetch or http_json
+    try:
+        data, _ = fetch(PYPI_JSON.format(name=name, version=version))
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise PinError(f"PyPI: {name}=={version} not readable ({e})") from e
+    hashes = sorted(
+        {
+            (f.get("digests") or {}).get("sha256", "")
+            for f in data.get("urls") or []
+            if re.fullmatch(r"[0-9a-f]{64}", (f.get("digests") or {}).get("sha256", ""))
+        }
+    )
+    if not hashes:
+        raise PinError(f"PyPI: no files for {name}=={version}")
+    return hashes
+
+
+def hashed_requirement(name, version, hashes):
+    return f"{name}=={version} \\\n" + " \\\n".join(f"    --hash=sha256:{h}" for h in hashes)
+
+
+def hashed_requirements(pins, old_text, fetch=None):
+    """pins ['name==version', ...] -> requirement lines with hashes. A version that is already pinned keeps exactly
+    its hashes: a file uploaded later for the same version (e.g. a new wheel) is never added on its own."""
+    old = requirement_entries(old_text)
+    blocks = []
+    for pin in pins:
+        name, version = (part.strip() for part in pin.split("==", 1))
+        previous = old.get(normalize(name))
+        if previous and previous[1] == version and previous[2]:
+            hashes = previous[2]
+        else:
+            hashes = pypi_hashes(name, version, fetch)
+        blocks.append(hashed_requirement(name, version, hashes))
+    return "\n".join(blocks) + "\n"
+
+
+def rehash_requirements_file(text, fetch=None):
+    """A hand-written requirements file (requirements-build.txt, requirements-dev.txt): comments and options stay,
+    every name==version gets its hashes (kept for an unchanged version)."""
+    old = requirement_entries(text)
+    out, skip = [], False
+    for raw in text.splitlines():
+        if skip:  # continuation line of the previous requirement (old hashes)
+            skip = raw.rstrip().endswith("\\")
+            continue
+        line = raw.strip()
+        spec = line.split()[0] if line and not line.startswith(("#", "-")) else ""
+        if "==" in spec:
+            name, version = spec.split("==", 1)
+            previous = old.get(normalize(name))
+            hashes = previous[2] if previous and previous[1] == version and previous[2] else None
+            out.append(hashed_requirement(name, version, hashes or pypi_hashes(name, version, fetch)))
+            skip = raw.rstrip().endswith("\\")
+        else:
+            out.append(raw)
+    return "\n".join(out) + "\n"
+
+
+def unhashed_requirements(text):
+    """Pinned requirements without a hash (pip --require-hashes would refuse the file)."""
+    return sorted(f"{name}=={version}" for name, version, hashes in requirement_entries(text).values() if not hashes)
+
+
+def cmd_hash_requirements(args):
+    for name in args.files:
+        path = ROOT / name
+        text = path.read_text(encoding="utf-8")
+        new = rehash_requirements_file(text)
+        if new != text:
+            path.write_text(new, encoding="utf-8")
+        print(f"{name}: {len(requirement_entries(new))} packages with hashes{' (updated)' if new != text else ''}")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -476,7 +589,8 @@ def cmd_update(_args):
     new_pkg, new_lock = resolve_npm(node_ref, read_text(PKG_JSON), read_text(PKG_LOCK))
 
     (ROOT / IMAGES_LOCK).write_text(images_lock_text(python_ref, node_ref, snapshot_now()), encoding="utf-8")
-    (ROOT / REQ_TXT).write_text(requirements_header(req_in) + "\n".join(pins) + "\n", encoding="utf-8")
+    hashed = hashed_requirements(pins, read_text(REQ_TXT))
+    (ROOT / REQ_TXT).write_text(requirements_header(req_in) + hashed, encoding="utf-8")
     (ROOT / PKG_JSON).write_text(new_pkg if new_pkg.endswith("\n") else new_pkg + "\n", encoding="utf-8")
     (ROOT / PKG_LOCK).write_text(new_lock if new_lock.endswith("\n") else new_lock + "\n", encoding="utf-8")
     print("Pins renewed. Next: build the image, then 'os-lock IMAGE' and 'changes'.")
@@ -752,7 +866,7 @@ def release_notes(tag, image, root=ROOT):
             "Temporary exceptions (a fix is announced, but the fixed package was not installable yet; the daily "
             "security update brings it as soon as it is available) / Befristete Ausnahmen (Korrektur angekündigt, "
             "aber noch nicht installierbar; das tägliche Sicherheitsupdate holt sie, sobald sie da ist):\n\n"
-            + "\n".join(f"- {e['id']} – until/bis {e['exp'].isoformat()}" for e in active)
+            + "\n".join(f"- {_exception_name(e)} – until/bis {e['exp'].isoformat()}" for e in active)
             + "\n\n---\n\n"
         )
     return (
@@ -800,6 +914,116 @@ def registry_tags(image):
         raise PinError(f"Registry ghcr.io not readable ({e.code}) - is packages: read set?") from e
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):  # the token must not go along to the storage host
+        return None
+
+
+def registry_get(url, headers):
+    """GET from the registry; a redirect (blobs are served from a storage host) is followed WITHOUT the token."""
+    opener = urllib.request.build_opener(_NoRedirect)
+    try:
+        with opener.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:  # noqa: S310
+            return resp.read()
+    except urllib.error.HTTPError as e:
+        location = e.headers.get("Location", "") if e.code in (301, 302, 303, 307, 308) else ""
+        if not location.startswith("https://"):
+            raise
+        with urllib.request.urlopen(location, timeout=60) as resp:  # noqa: S310 - https only
+            return resp.read()
+
+
+MANIFEST_TYPES = ", ".join(
+    [
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    ]
+)
+REVISION_LABEL = "org.opencontainers.image.revision"
+
+
+def image_revision(image, tag, get=None):
+    """Git commit the published image <image>:<tag> was built from (label org.opencontainers.image.revision of its
+    linux/amd64 part); None if the tag is not published or has no such label."""
+    repo = image.removeprefix("ghcr.io/").lower()
+    try:
+        auth = {"Authorization": f"Bearer {ghcr_token(repo)}"} if get is None else {}
+        get = get or registry_get
+        base = f"https://ghcr.io/v2/{repo}"
+        manifest = json.loads(get(f"{base}/manifests/{tag}", dict(auth, Accept=MANIFEST_TYPES)))
+        if "manifests" in manifest:
+            parts = [m for m in manifest["manifests"] if (m.get("platform") or {}).get("os") == "linux"]
+            parts.sort(key=lambda m: (m.get("platform") or {}).get("architecture") != "amd64")
+            if not parts:
+                return None
+            manifest = json.loads(get(f"{base}/manifests/{parts[0]['digest']}", dict(auth, Accept=MANIFEST_TYPES)))
+        config = json.loads(get(f"{base}/blobs/{manifest['config']['digest']}", auth))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise PinError(f"Registry ghcr.io not readable ({e.code}) for {image}:{tag}") from e
+    except (urllib.error.URLError, OSError, KeyError, ValueError, TypeError) as e:
+        raise PinError(f"Image {image}:{tag} not readable: {e}") from e
+    revision = ((config.get("config") or {}).get("Labels") or {}).get(REVISION_LABEL, "")
+    return revision if re.fullmatch(r"[0-9a-f]{40}", revision) else None
+
+
+def cmd_image_revision(args):
+    revision = image_revision(args.image, args.tag)
+    if not revision:
+        raise PinError(f"{args.image}:{args.tag}: no published image with the label {REVISION_LABEL}")
+    print(revision)
+
+
+# Files that are not part of the program: a security update ("same program, updated packages") may only differ from
+# the published version in these. Everything else - code, Dockerfile, requirements.in, .dockerignore, … - needs a
+# new VERSION and a release.
+NOT_PROGRAM_FILES = (IMAGES_LOCK, OS_LOCK, REQ_TXT, PKG_JSON, PKG_LOCK, TRIVYIGNORE, *CHANGELOGS.values(),
+                     "requirements-dev.txt", ".gitignore", ".gitattributes")  # fmt: skip
+NOT_PROGRAM_DIRS = ("docs/", ".github/", "scripts/", "tests/", ".zap/")  # not in the image (.dockerignore) or docs
+
+
+def is_program_file(path):
+    if path in NOT_PROGRAM_FILES or path.startswith(NOT_PROGRAM_DIRS):
+        return False
+    documentation = "/" not in path and path.endswith(".md")  # README.md, SECURITY.md, …
+    return not documentation
+
+
+def program_changes_since(revision, head="HEAD", root=ROOT):
+    """Program files that differ between revision (the published version) and head."""
+    done = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", revision, head],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise PinError(
+            f"Commit {revision} of the published version is not in the history (check out with fetch-depth: 0):\n"
+            + done.stderr.strip()[-500:]
+        )
+    return sorted(p for p in done.stdout.splitlines() if p and is_program_file(p))
+
+
+def published_revision(image, version, root=ROOT):
+    """Commit of the published :<version> image (its revision label), otherwise the git tag v<version>."""
+    revision = image_revision(image, version)
+    if revision:
+        return revision
+    done = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"refs/tags/v{version}^{{commit}}"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
 def cmd_tags(args):
     if args.what == "next":
         print(next_tag())
@@ -815,13 +1039,17 @@ def cmd_registry_tags(args):
     print("\n".join(registry_tags(args.image)))
 
 
-def plan(mode, changed, published, root=ROOT):
-    """What does this run do? -> {action: publish | skip | nothing, tag, latest, commit, reason}.
+def plan(mode, changed, published, root=ROOT, program_changes=None):
+    """What does this run do? -> {action: publish | pins | skip | nothing, tag, latest, commit, reason}.
     release:          the program version, unless it is already published (never overwritten)
     security-update:  changed -> next <version>-s<counter>; unchanged -> nothing, unless the current state is
                       missing in the registry (e.g. the previous push failed) - then it is published now.
-                      A program version that is not released yet -> nothing (the release by hand comes first)"""
-    result = _plan(mode, changed, published, root)
+                      Only for the same program: program_changes (files changed since the published version, see
+                      program_changes_since) must be empty - a code change needs a new VERSION and a release.
+                      A program version that is not released yet is never published here (the release by hand comes
+                      first): changed -> pins (build, test, scan and commit the renewed pins, publish nothing - the
+                      release then has them), unchanged -> nothing"""
+    result = _plan(mode, changed, published, root, program_changes)
     tag = result["tag"]
     minor = ".".join(tag.split("-s")[0].split(".")[:2])
     same_minor = [t for t in published if tag_key(t) is not None and t.split("-s")[0].startswith(minor + ".")]
@@ -830,7 +1058,7 @@ def plan(mode, changed, published, root=ROOT):
     return result
 
 
-def _plan(mode, changed, published, root):
+def _plan(mode, changed, published, root, program_changes=None):
     version = program_version(root)
     published = [t for t in published if tag_key(t) is not None]
     if mode == "release":
@@ -846,14 +1074,32 @@ def _plan(mode, changed, published, root):
     elif mode == "security-update":
         if version not in published and not any(t.startswith(version + "-s") for t in published):
             # Code audit 2026-11b: a merged but not yet released version must never go out via patch day - only
-            # the release by hand (after the owner's go) publishes a new version
+            # the release by hand (after the owner's go) publishes a new version. The renewed pins are still
+            # built, tested and committed (CI hardening 2026-12): the release only publishes the pinned state and
+            # stops on a vulnerability with a fix - this is how the fix gets into it.
+            if changed:
+                return {
+                    "action": "pins",
+                    "tag": version,
+                    "latest": False,
+                    "commit": False,
+                    "reason": f"{version} is not released yet - renewed pins are tested and committed, "
+                    "nothing is published (the release by hand then contains them)",
+                }
             return {
                 "action": "nothing",
                 "tag": version,
                 "latest": False,
                 "commit": False,
-                "reason": f"{version} is not released yet - the security update waits for the release",
+                "reason": f"{version} is not released yet and no package has changed - the security update waits "
+                "for the release",
             }
+        if program_changes:
+            raise PinError(
+                f"Security update refused: the program has changed since the published {version} "
+                f"({len(program_changes)} file(s)) - a security update only renews packages of the same program. "
+                "Raise VERSION and publish a release (mode release) instead:\n" + "\n".join(program_changes[:40])
+            )
         if changed:
             counters = [security_counter(version, read_text(CHANGELOGS["de"], root))]
             keys = [tag_key(t) for t in published if t.startswith(version + "-s")]
@@ -884,7 +1130,19 @@ def _plan(mode, changed, published, root):
 
 
 def cmd_plan(args):
-    result = plan(args.mode, args.changed == "true", registry_tags(args.image))
+    published = registry_tags(args.image)
+    program_changes = None
+    version = program_version()
+    if args.mode == "security-update" and version in published:
+        revision = published_revision(args.image, version)
+        if not revision:
+            raise PinError(
+                f"Security update refused: the commit of the published {version} is unknown (no label "
+                f"{REVISION_LABEL}, no tag v{version}) - publish a new version with a release"
+            )
+        program_changes = program_changes_since(revision)
+        print(f"Published {version} was built from {revision}: {len(program_changes)} program file(s) changed since.")
+    result = plan(args.mode, args.changed == "true", published, program_changes=program_changes)
     for key in ("action", "tag", "latest", "commit", "minor", "minor_latest"):
         value = result[key]
         set_output(key, str(value).lower() if isinstance(value, bool) else value)
@@ -893,24 +1151,34 @@ def cmd_plan(args):
     print(json.dumps(result))
 
 
-def cmd_bundle(_args):
-    """Dry run: hand over the renewed pin files (gzip + base64) as notices on the run page."""
-    import gzip
-    import io
-    import tarfile
+BUNDLE_FILES = (IMAGES_LOCK, OS_LOCK, REQ_TXT, PKG_JSON, PKG_LOCK, TRIVYIGNORE, *CHANGELOGS.values())
 
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as tar:
-        for name in (IMAGES_LOCK, OS_LOCK, REQ_TXT, PKG_JSON, PKG_LOCK, *CHANGELOGS.values()):
-            if (ROOT / name).exists():
-                tar.add(ROOT / name, arcname=name)
-    data = base64.b64encode(gzip.compress(buf.getvalue(), 9)).decode()
+
+def cmd_bundle(_args):
+    """Dry run: hand over the renewed pins as notices on the run page - the changes against the checked-out commit
+    as a git diff (gzip + base64; decode the parts in order, then git apply). Only the differences: the full files
+    (hashed requirements.txt, changelogs) would not fit into the 10 notices of a step."""
+    import gzip
+
+    done = subprocess.run(
+        ["git", "diff", "--no-color", "--no-ext-diff", "HEAD", "--", *BUNDLE_FILES],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise PinError(f"git diff failed: {done.stderr.strip()[-500:]}")
+    if not done.stdout:
+        annotate("notice", "pins bundle", "no change against the checked-out commit")
+        return
+    data = base64.b64encode(gzip.compress(done.stdout.encode("utf-8"), 9)).decode()
     size = 4000  # GitHub cuts annotations after 4096 characters
     chunks = [data[i : i + size] for i in range(0, len(data), size)]
     if len(chunks) > 10:  # at most 10 notices per step
         raise PinError(f"Bundle too large for notices ({len(chunks)} parts)")
     for number, chunk in enumerate(chunks, 1):
-        annotate("notice", f"pins bundle {number}/{len(chunks)}", chunk)
+        annotate("notice", f"pins bundle {number}/{len(chunks)} (git diff, gzip, base64)", chunk)
 
 
 RETRY_HINTS = ("Temporary failure", "Connection timed out", "Could not connect", "503", "502", "504", "429",
@@ -1006,28 +1274,37 @@ def cmd_smoke(args):
 # ---------------------------------------------------------------------------------------------------------------------
 # Trivy: only HIGH/CRITICAL with an available fix stop the release
 # ---------------------------------------------------------------------------------------------------------------------
-IGNORE_RE = re.compile(r"^(\S+)\s+exp:(\d{4}-\d{2}-\d{2})\s*$")
+IGNORE_RE = re.compile(r"^(\S+)(?:\s+pkg:(\S+))?\s+exp:(\d{4}-\d{2}-\d{2})\s*$")
 
 
 # Automatic temporary exceptions: a fix is listed for a vulnerability, but the fixed package is not installable in the
-# build yet (e.g. not on the Debian mirror). A security update or release then does not stop: it enters the finding
-# here with an expiry date - counted from the first time, never extended. Before the expiry date every daily security
-# update tries again to get the fix; once it is in the build the entry is removed. After the expiry date the run is red
-# again and someone has to look at it. A CVE whose exception (automatic or by hand) has expired never gets a new one.
+# build yet (e.g. not on the Debian mirror). Only the security update writes them - it renews the pins first, so
+# whatever is still found really cannot be installed yet. It does not stop then: it enters the finding here with an
+# expiry date, per vulnerability AND package (CVE-1 pkg:libfoo) - counted from the first time, never extended. Before
+# the expiry date every daily security update tries again to get the fix; once it is in the build the entry moves to
+# the history ("# resolved: ..." with its original dates, kept for HISTORY_DAYS after the expiry date), so a finding
+# that comes back gets its old time limit again instead of a fresh one. After the expiry date the run is red again and
+# someone has to look at it. A CVE whose exception (automatic or by hand) has expired never gets a new one.
 AUTO_PREFIX = "# automatic "
-AUTO_HEADER = "# --- Automatic temporary exceptions (written by the security update and the release - do not edit) ---"
+AUTO_HEADER = "# --- Automatic temporary exceptions (written by the security update - do not edit) ---"
+HISTORY_HEADER = "# Resolved automatic exceptions (kept with their dates so that a time limit is never restarted):"
 AUTO_DAYS = {"CRITICAL": 7, "HIGH": 14}
 SEVERITY_RANK = {"HIGH": 1, "CRITICAL": 2}
-
+HISTORY_DAYS = 90
+ANY_PKG = "*"  # older automatic entries without pkg: apply to every package
 
 AUTO_REASON_RE = re.compile(r"^# automatic (\d{4}-\d{2}-\d{2}): (HIGH|CRITICAL) ")
+HISTORY_RE = re.compile(
+    r"^# resolved: (\S+) pkg:(\S+) since:(\d{4}-\d{2}-\d{2}) exp:(\d{4}-\d{2}-\d{2}) (HIGH|CRITICAL)\s*$"
+)
 
 
 def split_trivyignore(text):
-    """(part written by hand, automatic part) - the automatic part is everything below AUTO_HEADER."""
+    """(part written by hand, automatic part) - the automatic part is everything below AUTO_HEADER (also the header
+    of the older format)."""
     lines = text.splitlines()
     for index, line in enumerate(lines):
-        if line.strip() == AUTO_HEADER:
+        if line.strip().startswith("# --- Automatic temporary exceptions"):
             return "\n".join(lines[:index]), "\n".join(lines[index + 1 :])
     return text, ""
 
@@ -1046,7 +1323,8 @@ def _entries(text, auto):
         if match:
             entry = {
                 "id": match.group(1),
-                "exp": dt.date.fromisoformat(match.group(2)),
+                "pkg": match.group(2) or (ANY_PKG if auto else None),
+                "exp": dt.date.fromisoformat(match.group(3)),
                 "auto": auto,
                 "reason": previous,
             }
@@ -1059,10 +1337,38 @@ def _entries(text, auto):
 
 
 def trivyignore_entries(text):
-    """.trivyignore -> [{id, exp (date), auto, reason, since, severity}]; automatic = below AUTO_HEADER.
+    """.trivyignore -> [{id, pkg, exp (date), auto, reason, since, severity}]; automatic = below AUTO_HEADER.
     An exception applies while today < exp (like Trivy: from the expiry date on the finding counts again)."""
     manual, auto = split_trivyignore(text)
     return _entries(manual, False) + _entries(auto, True)
+
+
+def history_records(text):
+    """Resolved automatic exceptions: [{id, pkg, since, exp, severity}] (comment lines in the automatic part)."""
+    out = []
+    for raw in split_trivyignore(text)[1].splitlines():
+        match = HISTORY_RE.match(raw.strip())
+        if match:
+            out.append(
+                {
+                    "id": match.group(1),
+                    "pkg": match.group(2),
+                    "since": dt.date.fromisoformat(match.group(3)),
+                    "exp": dt.date.fromisoformat(match.group(4)),
+                    "severity": match.group(5),
+                }
+            )
+    return out
+
+
+def auto_records(text):
+    """Every time limit the security update ever set and that is still remembered: {(CVE, pkg): {since, exp, ...}}
+    from the active automatic entries and the history."""
+    records = {(h["id"], h["pkg"]): h for h in history_records(text)}
+    for e in trivyignore_entries(text):
+        if e["auto"]:
+            records[(e["id"], e["pkg"])] = e
+    return records
 
 
 def manual_trivyignore(text):
@@ -1070,71 +1376,126 @@ def manual_trivyignore(text):
     return split_trivyignore(text)[0].rstrip("\n") + "\n"
 
 
-def classify_vulns(vulns, entries, today):
-    """Sort the findings (HIGH/CRITICAL with a fix, manual exceptions already applied by Trivy) by CVE:
-    kept     covered by a valid automatic exception
-    expired  an exception for this CVE (automatic or by hand) has expired - never a new one, someone has to look
+def vuln_key(vuln):
+    return (vuln["id"], vuln["pkg"])
+
+
+def _covers(record, vuln):
+    return record["id"] == vuln["id"] and record["pkg"] in (ANY_PKG, vuln["pkg"])
+
+
+def classify_vulns(vulns, entries, today, history=()):
+    """Sort the findings (HIGH/CRITICAL with a fix, manual exceptions already applied by Trivy) by (CVE, package):
+    kept     covered by a valid automatic exception (also a resolved one whose time limit has not run out yet)
+    expired  an exception for it (automatic or by hand) has expired - never a new one, someone has to look
     new      no exception yet"""
     out = {"kept": {}, "expired": {}, "new": {}}
     for vuln in vulns:
-        own = [e for e in entries if e["id"] == vuln["id"]]
-        if any(e["exp"] > today and not e["auto"] for e in own):
+        manual = [e for e in entries if not e["auto"] and e["id"] == vuln["id"]]
+        if any(e["exp"] > today for e in manual):
             continue  # valid exception by hand (Trivy applies those itself)
-        if any(e["exp"] > today and e["auto"] for e in own):
+        auto = [e for e in list(entries) + list(history) if e.get("auto", True) and _covers(e, vuln)]
+        if any(e["exp"] > today for e in auto):
             kind = "kept"
-        elif own:
+        elif auto or manual:
             kind = "expired"
         else:
             kind = "new"
-        out[kind].setdefault(vuln["id"], []).append(vuln)
+        out[kind].setdefault(vuln_key(vuln), []).append(vuln)
     return out
 
 
 def auto_needed(groups):
-    """{CVE: {severity, packages}} for scan --auto-out: everything that still needs a temporary exception."""
+    """{'CVE pkg': {id, pkg, severity, packages}} for scan --auto-out: everything that still needs a temporary
+    exception (expired ones too: kept as they are, so that the clock is never reset)."""
     needed = {}
-    for kind in ("kept", "new", "expired"):  # expired: kept as it is, so that the clock is never reset
-        for cve, vulns in groups[kind].items():
-            item = needed.setdefault(cve, {"severity": "HIGH", "packages": []})
+    for kind in ("kept", "new", "expired"):
+        for (cve, pkg), vulns in groups[kind].items():
+            item = needed.setdefault(f"{cve} {pkg}", {"id": cve, "pkg": pkg, "severity": "HIGH", "packages": []})
             for v in vulns:
                 if SEVERITY_RANK.get(v["severity"], 0) > SEVERITY_RANK[item["severity"]]:
                     item["severity"] = v["severity"]
-                pkg = f"{v['pkg']} {v['installed']} (fix {v['fixed']})"
-                if pkg not in item["packages"]:
-                    item["packages"].append(pkg)
+                text = f"{v['pkg']} {v['installed']} (fix {v['fixed']})"
+                if text not in item["packages"]:
+                    item["packages"].append(text)
+    return needed
+
+
+def merge_needed(parts):
+    """Several --auto-out files (one per platform) -> one {'CVE pkg': item}."""
+    needed = {}
+    for part in parts:
+        for key, item in part.items():
+            merged = needed.setdefault(key, dict(item, packages=[]))
+            if SEVERITY_RANK.get(item["severity"], 0) > SEVERITY_RANK.get(merged["severity"], 0):
+                merged["severity"] = item["severity"]
+            merged["packages"] += [p for p in item["packages"] if p not in merged["packages"]]
     return needed
 
 
 def apply_auto_exceptions(text, needed, today):
-    """New .trivyignore: the part by hand unchanged; automatic part = exactly the CVEs in needed. An existing entry
-    keeps its date and reason - also an expired one (the clock is never reset or extended; scan stops on it). Only a
-    higher severity shortens it (CRITICAL: 7 days from the first date). A CVE with an exception by hand gets none."""
+    """New .trivyignore: the part by hand unchanged; automatic part = exactly the (CVE, package) pairs in needed,
+    plus the history. An existing time limit keeps its dates - also an expired one and one that comes back from the
+    history (the clock is never reset or extended; scan stops on an expired one). Only a higher severity shortens it
+    (CRITICAL: 7 days from the first date). A CVE with an exception by hand gets none. Entries that are no longer
+    needed move to the history; the history forgets an entry HISTORY_DAYS after its expiry date."""
     entries = trivyignore_entries(text)
-    blocks = []
-    for cve in sorted(needed):
-        own = [e for e in entries if e["id"] == cve]
-        if any(not e["auto"] for e in own):
+    manual_ids = {e["id"] for e in entries if not e["auto"]}
+    active = {(e["id"], e["pkg"]): e for e in entries if e["auto"]}
+    history = {(h["id"], h["pkg"]): h for h in history_records(text)}
+    blocks, used = [], set()
+    for key in sorted(needed):
+        item = needed[key]
+        cve, pkg = item["id"], item["pkg"]
+        if cve in manual_ids:
             continue  # by hand (valid: covered; expired: someone has to decide, never automatically)
-        item = needed[cve]
-        days = AUTO_DAYS.get(item["severity"], AUTO_DAYS["CRITICAL"])
-        old = [e for e in own if e["auto"]]
-        if old:
-            e = old[0]
-            exp, reason = e["exp"], e["reason"]
-            if e["since"] and SEVERITY_RANK.get(item["severity"], 0) > SEVERITY_RANK.get(e["severity"] or "", 0):
-                exp = min(exp, e["since"] + dt.timedelta(days=days))
-                reason = reason.replace(f": {e['severity']} ", f": {item['severity']} ", 1)
+        severity = item["severity"] if item["severity"] in AUTO_DAYS else "CRITICAL"
+        days = AUTO_DAYS[severity]
+        old = active.get((cve, pkg)) or active.get((cve, ANY_PKG))
+        source = (cve, pkg) if (cve, pkg) in active else (cve, ANY_PKG)
+        if old is None and (cve, pkg) in history:
+            old, source = history[(cve, pkg)], ("history", cve, pkg)
+        if old is not None:
+            used.add(source)
+            since, exp, old_severity = old["since"], old["exp"], old["severity"] or severity
+            if since and SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(old_severity, 0):
+                exp = min(exp, since + dt.timedelta(days=days))
+            else:
+                severity = old_severity
+            if old.get("reason") and old["pkg"] == pkg and since:
+                reason = old["reason"].replace(f": {old_severity} ", f": {severity} ", 1)
+            else:  # back from the history (or an older entry without pkg): same dates, reason written again
+                reason = _auto_reason(since or today, severity, item)
         else:
-            exp = today + dt.timedelta(days=days)
-            reason = (
-                f"{AUTO_PREFIX}{today.isoformat()}: {item['severity']} {', '.join(sorted(item['packages']))} - "
-                "fixed version not installable in the build yet"
-            )
-        blocks.append(f"{reason}\n{cve} exp:{exp.isoformat()}")
+            since, exp = today, today + dt.timedelta(days=days)
+            reason = _auto_reason(since, severity, item)
+        blocks.append(f"{reason}\n{cve} pkg:{pkg} exp:{exp.isoformat()}")
+    resolved = []
+    for (cve, pkg), e in active.items():
+        if (cve, pkg) not in used and e["since"] and pkg != ANY_PKG:
+            resolved.append({"id": cve, "pkg": pkg, "since": e["since"], "exp": e["exp"], "severity": e["severity"]})
+    resolved += [h for (cve, pkg), h in history.items() if ("history", cve, pkg) not in used]
+    lines = sorted(
+        {
+            f"# resolved: {h['id']} pkg:{h['pkg']} since:{h['since'].isoformat()} exp:{h['exp'].isoformat()} "
+            f"{h['severity']}"
+            for h in resolved
+            if today <= h["exp"] + dt.timedelta(days=HISTORY_DAYS)
+        }
+    )
+    if lines:
+        blocks.append(HISTORY_HEADER + "\n" + "\n".join(lines))
     out = manual_trivyignore(text)
     if blocks:
         out += "\n" + AUTO_HEADER + "\n\n" + "\n\n".join(blocks) + "\n"
     return out
+
+
+def _auto_reason(since, severity, item):
+    return (
+        f"{AUTO_PREFIX}{since.isoformat()}: {severity} {', '.join(sorted(item['packages']))} - "
+        "fixed version not installable in the build yet"
+    )
 
 
 def active_auto_exceptions(text, today=None):
@@ -1142,17 +1503,17 @@ def active_auto_exceptions(text, today=None):
     return [e for e in trivyignore_entries(text) if e["auto"] and e["exp"] > today]
 
 
+def _exception_name(e):
+    return e["id"] if e["pkg"] in (None, ANY_PKG) else f"{e['id']} ({e['pkg']})"
+
+
 def cmd_trivyignore_auto(args):
-    needed = {}
+    parts = []
     for name in args.files:
         path = Path(name)
-        if not path.exists():
-            continue
-        for cve, item in json.loads(path.read_text(encoding="utf-8")).items():
-            merged = needed.setdefault(cve, {"severity": item["severity"], "packages": []})
-            if SEVERITY_RANK.get(item["severity"], 0) > SEVERITY_RANK.get(merged["severity"], 0):
-                merged["severity"] = item["severity"]
-            merged["packages"] += [p for p in item["packages"] if p not in merged["packages"]]
+        if path.exists():
+            parts.append(json.loads(path.read_text(encoding="utf-8")))
+    needed = merge_needed(parts)
     old = read_text(TRIVYIGNORE)
     new = apply_auto_exceptions(old, needed, dt.date.today())
     changed = new != old
@@ -1160,19 +1521,23 @@ def cmd_trivyignore_auto(args):
         (ROOT / TRIVYIGNORE).write_text(new, encoding="utf-8")
     set_output("changed", str(changed).lower())
     active = active_auto_exceptions(new)
-    lines = [f"- {e['id']} until {e['exp'].isoformat()}: {e['reason'][len(AUTO_PREFIX) :]}" for e in active]
+    lines = []
     for e in active:
-        annotate(
-            "warning", f"Temporary exception {e['id']} until {e['exp'].isoformat()}", e["reason"][len(AUTO_PREFIX) :]
-        )
+        title = f"Temporary exception {_exception_name(e)} until {e['exp'].isoformat()}"
+        annotate("warning", title, e["reason"][len(AUTO_PREFIX) :])
+        lines.append(f"- {_exception_name(e)} until {e['exp'].isoformat()}: {e['reason'][len(AUTO_PREFIX) :]}")
     summary("### Automatic temporary exceptions\n\n" + ("\n".join(lines) if lines else "None."))
     print(f".trivyignore {'updated' if changed else 'unchanged'}: {len(active)} automatic temporary exception(s).")
 
 
-def trivyignore_problems(text, today=None):
-    """Every entry: a comment line with the reason directly above it and an expiry date (ID exp:YYYY-MM-DD)."""
+def trivyignore_problems(text, today=None, base=None):
+    """Every entry: a comment line with the reason directly above it and an expiry date (ID exp:YYYY-MM-DD).
+    base: .trivyignore of the previous state (e.g. main before a pull request) - the dates of an automatic time limit
+    can never change there, and none may disappear before the history forgets it."""
     today = today or dt.date.today()
     problems, previous = [], ""
+    manual_part, auto_part = split_trivyignore(text)
+    manual_lines = len(manual_part.splitlines())
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line:
@@ -1185,27 +1550,64 @@ def trivyignore_problems(text, today=None):
         if not match:
             problems.append(f"line {number}: '{line}' needs an expiry date: <ID> exp:YYYY-MM-DD")
         else:
-            if dt.date.fromisoformat(match.group(2)) - today > dt.timedelta(days=366):
+            if dt.date.fromisoformat(match.group(3)) - today > dt.timedelta(days=366):
                 problems.append(f"line {number}: {match.group(1)} expires more than a year from now - check again")
+            if match.group(2) and number <= manual_lines:
+                problems.append(
+                    f"line {number}: pkg: only in the automatic part - Trivy applies an exception by hand to every "
+                    "package"
+                )
         if not previous.lstrip("#").strip():
             problems.append(f"line {number}: the reason is missing (comment line directly above)")
         previous = ""
     # the automatic part: only entries written by trivyignore-auto, and never longer than their time limit
-    for e in _entries(split_trivyignore(text)[1], True):
+    for e in _entries(auto_part, True):
         if not e["since"]:
             problems.append(f"{e['id']}: below the automatic line, but not an automatic exception - move it above")
+        elif e["since"] > today:
+            problems.append(f"{_exception_name(e)}: automatic exception starts in the future ({e['since']})")
         elif e["exp"] > e["since"] + dt.timedelta(days=AUTO_DAYS[e["severity"]]):
             problems.append(
-                f"{e['id']}: automatic exception longer than {AUTO_DAYS[e['severity']]} days - never extend it by hand"
+                f"{_exception_name(e)}: automatic exception longer than {AUTO_DAYS[e['severity']]} days - never "
+                "extend it by hand"
             )
+    for h in history_records(text):
+        if h["since"] > today:
+            problems.append(f"{h['id']} ({h['pkg']}): resolved exception starts in the future ({h['since']})")
+    if base is not None:
+        new = auto_records(text)
+        for key, old in auto_records(base).items():
+            name = f"{key[0]} ({key[1]})"
+            now = new.get(key)
+            if now is None:
+                if today <= old["exp"] + dt.timedelta(days=HISTORY_DAYS):
+                    problems.append(
+                        f"{name}: automatic exception removed by hand - it would get a fresh time limit later"
+                    )
+            elif now["since"] != old["since"]:
+                problems.append(f"{name}: first date changed ({old['since']} -> {now['since']}) - never by hand")
+            elif now["exp"] > old["exp"]:
+                problems.append(f"{name}: expiry date extended ({old['exp']} -> {now['exp']}) - never")
     return problems
 
 
-def cmd_trivyignore_check(_args):
-    problems = trivyignore_problems(read_text(TRIVYIGNORE))
+def git_rev_exists(rev):
+    done = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], cwd=ROOT, capture_output=True, check=False
+    )
+    return done.returncode == 0
+
+
+def cmd_trivyignore_check(args):
+    base = None
+    if args.base:
+        if not git_rev_exists(args.base):
+            raise PinError(f".trivyignore: {args.base} not found - check out with fetch-depth: 2")
+        base = git_show(args.base, TRIVYIGNORE)
+    problems = trivyignore_problems(read_text(TRIVYIGNORE), base=base)
     if problems:
         raise PinError(".trivyignore:\n" + "\n".join(problems))
-    print(".trivyignore is fine.")
+    print(".trivyignore is fine" + (f" (compared with {args.base})." if args.base else "."))
 
 
 def trivy_vulns(report):
@@ -1256,34 +1658,49 @@ def inherited(vuln, rev):
     return python.get(normalize(vuln["pkg"]), (None, None))[1] == vuln["installed"]
 
 
-def run_trivy(image, ignorefile):
+def trivy_command(image, ignore, out, platform=None):
+    cmd = ["trivy", "image", "--config", "/dev/null"]  # never a trivy.yaml from the working directory
+    if platform:
+        cmd += ["--platform", platform]  # the arm64 image pulled on an amd64 runner: scan exactly that platform
+    return cmd + [
+        "--quiet",
+        "--scanners",
+        "vuln",
+        "--severity",
+        "HIGH,CRITICAL",
+        "--ignore-unfixed",
+        "--ignorefile",
+        str(ignore),
+        "--format",
+        "json",
+        "--output",
+        str(out),
+        "--exit-code",
+        "0",
+        image,
+    ]
+
+
+def run_trivy(image, ignorefile, platform=None):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp, "trivy.json")
         ignore = Path(tmp, "trivyignore")
         ignore.write_text(ignorefile, encoding="utf-8")
-        cmd = [
-            "trivy",
-            "image",
-            "--quiet",
-            "--scanners",
-            "vuln",
-            "--severity",
-            "HIGH,CRITICAL",
-            "--ignore-unfixed",
-            "--ignorefile",
-            str(ignore),
-            "--format",
-            "json",
-            "--output",
-            str(out),
-            "--exit-code",
-            "0",
-            image,
-        ]
-        done = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        done = subprocess.run(trivy_command(image, ignore, out, platform), capture_output=True, text=True, check=False)
         if done.returncode != 0 or not out.exists():
             raise PinError(f"Trivy could not scan {image}:\n{(done.stderr or done.stdout)[-2000:]}")
         return json.loads(out.read_text(encoding="utf-8") or "{}")
+
+
+def read_baseline(name):
+    """Findings of the published image (scan --findings-out): set of (CVE, package), or None if it was not scanned."""
+    path = Path(name)
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8") or "{}")
+    if not data.get("scanned"):
+        return None
+    return {tuple(item) for item in data.get("findings") or []}
 
 
 def cmd_scan(args, today=None):
@@ -1293,10 +1710,14 @@ def cmd_scan(args, today=None):
     problems = trivyignore_problems(text, today)
     if problems:
         raise PinError(".trivyignore:\n" + "\n".join(problems))
-    report = run_trivy(args.image, manual_trivyignore(text))
+    report = run_trivy(args.image, manual_trivyignore(text), args.platform)
     vulns = trivy_vulns(report)
-    groups = classify_vulns(vulns, trivyignore_entries(text), today)
     label = args.label or args.image
+    if args.findings_out:
+        findings = sorted({vuln_key(v) for v in vulns})
+        Path(args.findings_out).write_text(json.dumps({"scanned": True, "image": label, "findings": findings}))
+    entries = trivyignore_entries(text)
+    groups = classify_vulns(vulns, entries, today, history_records(text))
     if args.report_only:
         # daily: is there anything a security update could fix (also behind a temporary exception)?
         if vulns:
@@ -1312,17 +1733,27 @@ def cmd_scan(args, today=None):
         allowed = new
         Path(args.auto_out).write_text(json.dumps(auto_needed(groups), indent=1, sort_keys=True), encoding="utf-8")
     elif args.inherited_from:
-        # an exception is per CVE: a package that the change brings in with the same CVE still stops it
+        # a temporary exception is per CVE and package: a package that the change brings in still stops it
         stop += [v for v in kept if not inherited(v, args.inherited_from)]
         kept = [v for v in kept if v not in stop]
         allowed = [v for v in new if inherited(v, args.inherited_from)]
         stop += [v for v in new if v not in allowed]
     else:
         stop += new
+    # Security update: an expired exception alone must not block every other fix. If the renewed image has no
+    # finding that the published image does not have too, it is published anyway - the run stays red afterwards
+    # (expired-check), so someone still has to decide about the expired exception.
+    published_anyway = []
+    baseline = read_baseline(args.baseline) if args.baseline else None
+    only_expired = bool(stop) and all(v in expired for v in stop)
+    if only_expired and baseline is not None and {vuln_key(v) for v in vulns} <= baseline:
+        published_anyway, stop = stop, []
+    if args.expired_out:
+        Path(args.expired_out).write_text(json.dumps(sorted({vuln_text(v) for v in published_anyway}), indent=1))
     lines = []
-    valid = {e["id"]: e for e in trivyignore_entries(text) if e["auto"] and e["exp"] > today}
+    valid = [e for e in entries + history_records(text) if e.get("auto", True) and e["exp"] > today]
     for v in kept:
-        until = valid[v["id"]]["exp"].isoformat()
+        until = min(e["exp"] for e in valid if _covers(e, v)).isoformat()
         annotate("warning", f"Temporary exception until {until}", vuln_text(v))
         lines.append(f"- temporary exception until {until}: {vuln_text(v)}")
     for v in allowed:
@@ -1333,8 +1764,17 @@ def cmd_scan(args, today=None):
         )
         annotate("warning", f"Not stopped: {v['id']}", f"{vuln_text(v)} - {why}")
         lines.append(f"- {why}: {vuln_text(v)}")
+    for v in published_anyway:
+        annotate(
+            "error",
+            f"Exception expired: {v['id']} ({v['pkg']})",
+            f"{vuln_text(v)} - the published image has it too, so the update is not held back; the run stays red "
+            "until someone decides (fix, exception by hand or base change)",
+        )
+        lines.append(f"- EXCEPTION EXPIRED (also in the published image, update not held back): {vuln_text(v)}")
     for v in expired:
-        lines.append(f"- EXCEPTION EXPIRED: {vuln_text(v)}")
+        if v not in published_anyway:
+            lines.append(f"- EXCEPTION EXPIRED: {vuln_text(v)}")
     for v in stop:
         if v not in expired:
             lines.append(f"- stops: {vuln_text(v)}")
@@ -1350,12 +1790,28 @@ def cmd_scan(args, today=None):
         )
     if lines:
         summary(f"### Trivy: {label}\n\n" + "\n".join(lines))
-        count = len(kept) + len(allowed)
+        count = len(kept) + len(allowed) + len(published_anyway)
         print(f"Trivy: {label}: nothing stops ({count} findings with a temporary exception or inherited).")
         return 0
     summary(f"### Trivy: {label}\n\nNo HIGH/CRITICAL vulnerabilities with an available fix.")
     print(f"Trivy: {label} has no HIGH/CRITICAL vulnerabilities with an available fix.")
     return 0
+
+
+def cmd_expired_check(args):
+    """After publishing: red run if a security update went out past an expired exception (scan --expired-out)."""
+    found = []
+    for name in args.files:
+        path = Path(name)
+        if path.exists():
+            found += [v for v in json.loads(path.read_text(encoding="utf-8") or "[]") if v not in found]
+    if found:
+        raise PinError(
+            f"{len(found)} temporary exception(s) expired - the update was published anyway (the published image "
+            "had the same findings), but someone has to decide now (fix, exception by hand with a reason, or a "
+            "change of the base):\n" + "\n".join(found)
+        )
+    print("No expired exception.")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1468,11 +1924,19 @@ def main(argv=None):
     p.add_argument("image")
     p.add_argument("--label")
     p.add_argument("--hint", default="")
+    p.add_argument("--platform", help="e.g. linux/arm64: scan exactly this platform of the image")
+    p.add_argument("--findings-out", help="write the findings (CVE, package) as JSON - baseline of a published image")
+    p.add_argument("--baseline", help="findings of the published image: an expired exception alone does not stop")
+    p.add_argument("--expired-out", help="JSON list of expired exceptions that did not stop (see expired-check)")
     mode = p.add_mutually_exclusive_group()
-    mode.add_argument("--auto-out", help="release/security update: new findings get a temporary exception (JSON)")
+    mode.add_argument("--auto-out", help="security update: new findings get a temporary exception (JSON)")
     mode.add_argument("--inherited-from", help="check: findings already in the pins at this git revision only warn")
     mode.add_argument("--report-only", action="store_true", help="exit code 3 if a security update could fix something")
     p.set_defaults(fn=cmd_scan)
+    p = sub.add_parser("image-revision")
+    p.add_argument("image")
+    p.add_argument("tag")
+    p.set_defaults(fn=cmd_image_revision)
     p = sub.add_parser("plan")
     p.add_argument("--mode", required=True, choices=["release", "security-update"])
     p.add_argument("--changed", default="false")
@@ -1484,11 +1948,19 @@ def main(argv=None):
     p.add_argument("--image", required=True)
     p.add_argument("--out")
     p.set_defaults(fn=cmd_release_notes)
+    p = sub.add_parser("hash-requirements")
+    p.add_argument("files", nargs="+")
+    p.set_defaults(fn=cmd_hash_requirements)
     p = sub.add_parser("run")
     p.add_argument("title")
     p.add_argument("command", nargs=argparse.REMAINDER)
     p.set_defaults(fn=cmd_run)
-    sub.add_parser("trivyignore-check").set_defaults(fn=cmd_trivyignore_check)
+    p = sub.add_parser("trivyignore-check")
+    p.add_argument("--base", help="git revision of the previous state: the dates of automatic exceptions never change")
+    p.set_defaults(fn=cmd_trivyignore_check)
+    p = sub.add_parser("expired-check")
+    p.add_argument("files", nargs="*")
+    p.set_defaults(fn=cmd_expired_check)
     p = sub.add_parser("trivyignore-auto")
     p.add_argument("files", nargs="*")
     p.set_defaults(fn=cmd_trivyignore_auto)

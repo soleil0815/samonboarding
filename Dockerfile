@@ -41,7 +41,8 @@ RUN npx tailwindcss -c tailwind.config.js -i tailwind.input.css -o dist/app.css 
 # Stage 2: Kerberos for Python (gssapi, krb5) - compiled here against the MIT Kerberos libraries of the same
 # Debian snapshot, because PyPI has no Linux wheels for them. Compiler and headers stay in this stage; the final
 # image only gets the two wheels and the Kerberos runtime libraries. Build tools with exact versions
-# (requirements-build.txt), the two packages with the versions from requirements.txt.
+# (requirements-build.txt), the two packages with the versions from requirements.txt - all checked against their
+# SHA-256 hashes (--require-hashes). --no-binary: always from the source, a wheel uploaded later never replaces it.
 # ---------------------------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS kerberos
 ARG DEBIAN_SNAPSHOT
@@ -66,10 +67,12 @@ COPY requirements.txt requirements-build.txt ./
 # As reproducible as possible: no debug data, no random build paths in the compiled files, fixed time stamps
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 SOURCE_DATE_EPOCH=1700000000 CFLAGS="-g0 -O2 -ffile-prefix-map=/tmp/=/" \
     LDFLAGS="-Wl,--strip-all"
-RUN pip install --no-cache-dir --no-deps -r requirements-build.txt \
- && grep -E '^(gssapi|krb5)==' requirements.txt > kerberos.txt \
- && test "$(wc -l < kerberos.txt)" -eq 2 \
- && pip wheel --no-cache-dir --no-deps --no-build-isolation -w /wheels -r kerberos.txt \
+# kerberos.txt: the two entries of requirements.txt with their hash lines
+RUN pip install --no-cache-dir --no-deps --require-hashes -r requirements-build.txt \
+ && awk '/^(gssapi|krb5)==/ {keep = 1} keep {print} keep && !/\\$/ {keep = 0}' requirements.txt > kerberos.txt \
+ && test "$(grep -c '^[a-z]' kerberos.txt)" -eq 2 \
+ && pip wheel --no-cache-dir --no-deps --no-build-isolation --require-hashes --no-binary gssapi,krb5 -w /wheels \
+      -r kerberos.txt \
  && ls /wheels/gssapi-*.whl /wheels/krb5-*.whl
 
 # ---------------------------------------------------------------------------
@@ -113,8 +116,10 @@ LABEL de.helfi.samonboarding="1"
 # Working directory in the container
 WORKDIR /app
 
-# Install the Python packages: exactly the versions from the lock list, without extra dependencies;
-# pip check verifies that everything fits together
+# Install the Python packages: exactly the versions from the lock list, without extra dependencies, every file
+# checked against its SHA-256 hash (--require-hashes); pip check verifies that everything fits together.
+# gssapi and krb5 come as the wheels compiled in stage 2 (from the hash-checked source); --no-binary makes sure that
+# pip never takes a wheel from PyPI for them instead.
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONDONTWRITEBYTECODE=1
 COPY requirements.txt .
 # pip, setuptools and wheel are only needed for installing, not at runtime. pip brings its own copies of urllib3,
@@ -123,7 +128,7 @@ COPY requirements.txt .
 # The Kerberos wheels from stage 2 are only mounted for this step - they are not left in a layer of the image
 RUN --mount=type=bind,from=kerberos,source=/wheels,target=/tmp/wheels \
     pip install --no-cache-dir --no-deps /tmp/wheels/*.whl \
- && pip install --no-cache-dir --no-deps -r requirements.txt && pip check \
+ && pip install --no-cache-dir --no-deps --require-hashes --no-binary gssapi,krb5 -r requirements.txt && pip check \
  && python -c "import gssapi, krb5" \
  && (pip uninstall -y setuptools wheel >/dev/null 2>&1 || true) && pip check \
  && python -m pip uninstall -y pip \
