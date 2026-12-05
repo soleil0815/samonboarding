@@ -14,6 +14,7 @@ import ldap3
 from fastapi import HTTPException
 from ldap3.core.exceptions import LDAPBindError, LDAPCommunicationError, LDAPException, LDAPOperationResult
 
+from . import config as _config
 from . import timing
 from .config import CONFIG_FILE, LDAP_ALLOW_PLAIN, LDAP_CA_FILE, LDAP_SASL_ENCRYPTION, USER_FILTER, default_config
 from .errors import AdError, DcUnreachable
@@ -151,10 +152,103 @@ _ldaps_missing: dict = {}
 _ldaps_seen: set = set()
 
 
+def pinning():
+    """Without LDAP_CA_FILE the DC's certificate is pinned on first contact and checked afterwards (dc_pins.py),
+    unless LDAP_CERT_MODE=trust."""
+    return not LDAP_CA_FILE and _config.LDAP_CERT_MODE == "auto"
+
+
 def unverified_ldaps():
-    """Did the last connection use LDAPS without checking the DC's certificate (no LDAP_CA_FILE)? Then a machine
+    """Did the last connection use LDAPS without checking the DC's certificate (LDAP_CERT_MODE=trust)? Then a machine
     pretending to be the DC would receive the passwords - the administrators get a notice (code audit 2026-12)."""
-    return not LDAP_CA_FILE and last_transport.get("kind") == "ldaps"
+    return not LDAP_CA_FILE and not pinning() and last_transport.get("kind") == "ldaps"
+
+
+def pinned(dc_ip):
+    """Has this DC (or another address of its name) already proven itself with a pinned certificate? Then never
+    NTLM or clear text on port 389 again, where someone blocking 636 would get a weaker connection (Kerberos stays
+    allowed: the DC proves its identity there and the password is never sent)."""
+    if not pinning():
+        return False
+    from . import dc_pins
+
+    try:
+        return bool(dc_pins.family_pins(str(dc_ip)))
+    except dc_pins.PinStoreError as e:  # fail closed: a broken file must not open the way to 389
+        log.error("Gemerkte DC-Zertifikate nicht lesbar: %s", e)
+        return True
+
+
+class CertificateChanged(DcUnreachable):
+    """The DC presented a certificate that does not match the pinned one (or a further DC waits for approval).
+    Never a reason to try another (weaker) way: whoever answers on 636 must not get the login onto port 389."""
+
+    def __init__(self, message, pending=False):
+        super().__init__(message)
+        self.pending = pending
+
+
+def _pin_key(dc_ip, sock):
+    """ "name" - or "name [IP]" if the configured name resolves to several addresses (DNS round robin over several
+    DCs): every DC is then trusted on its own, instead of alternating DCs looking like a changed certificate."""
+    import ipaddress
+    import socket
+
+    host = str(dc_ip).strip().lower()
+    try:
+        ipaddress.ip_address(host)
+        return host
+    except ValueError:
+        pass
+    try:
+        addrs = {i[4][0] for i in socket.getaddrinfo(host, 636, proto=socket.IPPROTO_TCP)}
+    except OSError:
+        addrs = set()
+    if len(addrs) <= 1:
+        return host
+    try:
+        peer = sock.getpeername()[0]
+    except OSError:
+        return host
+    return f"{host} [{peer}]"
+
+
+def _check_pin(dc_ip, conn):
+    """After the TLS handshake and before the bind (the password is not sent yet): remember the certificate on
+    first contact, compare it afterwards."""
+    from . import dc_pins
+
+    sock = getattr(conn, "socket", None)
+    if sock is None or not hasattr(sock, "getpeercert"):
+        raise CertificateChanged("Keine TLS-Verbindung zum Domain Controller.")
+    key = _pin_key(dc_ip, sock)
+    try:
+        dc_pins.check(key, dc_pins.peer_chain(sock))
+    except dc_pins.PinPending as e:
+        raise CertificateChanged(
+            f"Ein weiterer Domain Controller ({e.host}) mit selbst ausgestelltem Zertifikat wartet auf Freigabe. "
+            "Ein Administrator gibt ihn unter Einstellungen → Zertifikat frei (Fingerabdruck vorher mit dem DC "
+            "vergleichen) - oder auf dem Server: docker compose exec samonboarding python -m samonboarding.dc_pins "
+            f'approve "{e.host}". Bitte erneut anmelden; vielleicht antwortet dann ein bekannter DC.',
+            pending=True,
+        ) from None
+    except (dc_pins.PinStoreError, OSError) as e:
+        # the pins cannot be read or written: never "first contact" and never 389 because of it
+        log.error("LDAPS: gemerkte DC-Zertifikate nicht nutzbar - Verbindung abgelehnt: %s", e)
+        raise CertificateChanged(
+            "Die gemerkten Zertifikate der Domain Controller (data/dc-zertifikate.json) sind nicht lesbar oder nicht "
+            "speicherbar - die Anmeldung wurde aus Sicherheitsgründen abgebrochen. Auf dem Server prüfen "
+            "(Speicherplatz, Rechte) oder zurücksetzen: docker compose exec samonboarding python -m "
+            "samonboarding.dc_pins reset"
+        ) from None
+    except dc_pins.PinMismatch as e:
+        log.error("LDAPS: Zertifikat von %s passt nicht zum gemerkten - Verbindung abgelehnt (%s)", key, e)
+        raise CertificateChanged(
+            "Der Domain Controller zeigt ein anderes Zertifikat als beim ersten Kontakt - die Anmeldung wurde aus "
+            "Sicherheitsgründen abgebrochen, das Passwort wurde nicht gesendet. Wurde das Zertifikat des DC "
+            "absichtlich gewechselt (neue CA), auf dem Server zurücksetzen: docker compose exec samonboarding "
+            "python -m samonboarding.dc_pins reset"
+        ) from None
 
 
 def transport_of(conn):
@@ -216,17 +310,49 @@ def _open(dc_ip, bind_user, password, kind, kerberos=None):
             with suppress(Exception):
                 conn.unbind()
             raise
+    check = kind == "ldaps" and pinning()
     conn = ldap3.Connection(
         server,
         user=bind_user,
         password=password,
         authentication=ldap3.SIMPLE,
-        auto_bind=True,
+        auto_bind=not check,
         receive_timeout=30,  # a hanging DC must not block a worker thread forever
         auto_referrals=False,  # never send requests (or the password) on to another server named in a referral
     )
+    if check:
+        try:
+            conn.open()
+            _check_pin(dc_ip, conn)  # before the bind: the password only goes to the DC we know
+            if not conn.bind():
+                raise LDAPBindError(
+                    "automatic bind not successful" + (f" - {conn.last_error}" if conn.last_error else "")
+                )
+        except Exception:
+            with suppress(Exception):
+                conn.unbind()
+            raise
     setattr(conn, "sob_transport", kind)  # noqa: B010 - own marker on the ldap3 object
     return conn
+
+
+def _pin_without_bind(dc_ip):
+    """TLS handshake on 636 only to remember the certificate (no bind, no password). Errors only cost the chance."""
+    if not pinning() or pinned(dc_ip):
+        return
+    server = ldap3.Server(dc_ip, port=636, use_ssl=True, tls=_tls_config(), get_info=ldap3.NONE, connect_timeout=5)
+    conn = ldap3.Connection(server, receive_timeout=10, auto_referrals=False)
+    try:
+        conn.open()
+        _check_pin(dc_ip, conn)
+    except CertificateChanged as e:
+        log.warning("LDAPS-Zertifikat von %s nicht gemerkt: %s", dc_ip, e)
+    except Exception as e:
+        _ldaps_missing[dc_ip] = time.monotonic() + LDAPS_RETRY_SECONDS
+        log.info("LDAPS von %s nicht erreichbar, Zertifikat nicht gemerkt: %s", dc_ip, e)
+    finally:
+        with suppress(Exception):
+            conn.unbind()
 
 
 @contextmanager
@@ -241,7 +367,9 @@ def ldap_connection(dc_ip, bind_user, password):
     conn = None
     attempts = _connection_attempts()
     kerberos = _kerberos_or_none(dc_ip, bind_user) if "ldap-sealed" in attempts else None
-    if dc_ip in _ldaps_seen:
+    if dc_ip in _ldaps_seen or pinned(dc_ip):
+        # the DC has shown a (pinned) certificate on 636: never NTLM or clear text on 389 again, otherwise someone
+        # blocking 636 would get the login onto a weaker connection (Kerberos, added below, stays allowed)
         attempts = attempts[:1]
     now = time.monotonic()
     if _ldaps_missing.get(dc_ip, 0) > now and len(attempts) > 1:
@@ -256,8 +384,8 @@ def ldap_connection(dc_ip, bind_user, password):
     try:
         skip_weaker = False
         for kind in attempts:
-            if skip_weaker and kind in ("ldap-sealed", "ldap-plain"):
-                continue
+            if kind in ("ldap-sealed", "ldap-plain") and (skip_weaker or pinned(dc_ip)):
+                continue  # pinned during this very sign-in (first contact) - then no 389 either
             try:
                 with timing.timed("connect"):
                     # after a Kerberos attempt in this login, the encrypted 389 connection uses NTLM directly
@@ -280,6 +408,10 @@ def ldap_connection(dc_ip, bind_user, password):
                 elif ldaps_failed and kind == "ldap-sealed":
                     # the DC answers, only LDAPS is missing (no certificate) - not a DC that was down for a moment
                     _ldaps_missing[dc_ip] = now + LDAPS_RETRY_SECONDS
+                elif kind == "ldap-kerberos" and "ldaps" in attempts and _ldaps_missing.get(dc_ip, 0) <= now:
+                    # signed in with Kerberos (no password sent): remember the LDAPS certificate now, without a
+                    # bind - from the next sign-in on, the DC is reached via verified LDAPS
+                    _pin_without_bind(dc_ip)
                 break
             except KerberosNotPossible as e:
                 conn = None
@@ -318,6 +450,25 @@ def ldap_connection(dc_ip, bind_user, password):
         if conn is not None:
             with suppress(Exception):
                 conn.unbind()
+
+
+DC_FILTER = "(&(objectCategory=computer)(userAccountControl:1.2.840.113556.1.4.803:=8192))"
+
+
+def remember_dc_names(conn, base):
+    """After a sign-in (at most every 6 hours): the DNS names of the domain controllers. With them a further DC
+    behind the configured name is recognised (dc_pins: further address) - without them only the name itself."""
+    if not pinning():
+        return
+    from . import dc_pins
+
+    try:
+        if not dc_pins.dc_names_due():
+            return
+        rows = ldap_search(conn, base, DC_FILTER, ["dNSHostName"], page_size=200)
+        dc_pins.remember_dc_names(r.text("dNSHostName") for r in rows)
+    except Exception as e:  # only a convenience for further DCs - never stop a sign-in because of it
+        log.info("DC-Namen nicht gelesen: %s", e)
 
 
 AD_CAPABILITY_OID = "1.2.840.113556.1.4.800"  # LDAP_CAP_ACTIVE_DIRECTORY_OID: reported by both Windows and Samba

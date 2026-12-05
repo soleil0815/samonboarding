@@ -42,7 +42,7 @@ SAMONBOARDING is a web interface for the life cycle of user accounts in Active D
 | **E-mail notification** | SMTP server and which mails are sent (administrators only) |
 | **AD structure** | Overview of all OUs and groups of the domain (administrators only) |
 | **Reports** | Who did what and when, program messages (administrators only) |
-| **Certificate** | Upload the HTTPS certificate (administrators only) |
+| **Certificate** | Upload the HTTPS certificate, view the remembered certificates of the domain controllers (administrators only) |
 | **Diagnostics** | Anonymous diagnostic package for troubleshooting (administrators only) |
 | **News** | What changed in the installed versions. A small dot marks a new version, an orange dot a security update |
 
@@ -317,6 +317,15 @@ Open **Certificate** (administrators only). The page shows the current certifica
 
 **Check and apply** verifies that certificate and key match and are valid. The new certificate applies **immediately**; reload the page afterwards. The old one is kept as a backup. A warning appears in the log 30 days before expiry.
 
+### Trusted DC certificates
+
+This is the other direction: it is how SAMONBOARDING checks that it really talks to the domain controller. Nothing has to be set up. On the first LDAPS connection the program remembers the DC's certificate (the issuing CA; with Samba the certificate itself) and checks every sign-in against it afterwards, **before the password is sent**. The table shows every remembered DC with certificate, fingerprint, validity and last use; above it you see how the connection to the DC currently works.
+
+- If the DC renews its certificate with the same CA, it keeps working.
+- If the DC presents a certificate of another CA (or someone on the network poses as the DC), the sign-in is refused: *Der Domain Controller zeigt ein anderes Zertifikat als beim ersten Kontakt*. If the change was deliberate, an administrator resets the remembered certificate **on the server** (deliberately not possible in the interface): `sudo docker compose exec samonboarding python -m samonboarding.dc_pins reset`. The next sign-in remembers the new one.
+- If several DCs are behind the configured name and a further DC has a **self-signed** certificate (Samba), it waits for **approval**: it appears under *Waiting for approval* and the start page shows a notice. Compare the fingerprint with the certificate on the DC (e.g. `openssl x509 -in /var/lib/samba/private/tls/cert.pem -noout -fingerprint -sha256`), then **Approve** or **Discard**.
+- With `LDAP_CA_FILE` in the `.env` the program checks against that CA file instead.
+
 ---
 
 ## 15. Data protection
@@ -393,6 +402,7 @@ The application's messages come from the server; in the English interface they a
 | *Too many failed sign-ins* | Wait a few minutes |
 | *Domain controller … not reachable* | DC down, network or firewall. Inform an administrator |
 | *Setting the password failed* | The password does not meet the policy, or you lack rights on the OU. Rarely: the connection to the DC is unencrypted (`LDAP_ALLOW_PLAIN`) – the diagnostic package shows the kind of connection |
+| *Der Domain Controller zeigt ein anderes Zertifikat als beim ersten Kontakt* (different certificate) | The DC's certificate has changed. Deliberately (new CA, new Samba certificate): on the server `sudo docker compose exec samonboarding python -m samonboarding.dc_pins reset`, then sign in again. Not deliberately: check the network – someone may pose as the DC ([Certificate](#14-certificate)) |
 | Diagnostic package: *no LDAPS, encrypted with NTLM* | The DC has no certificate. Everything works, setting passwords too. Better: Kerberos (`AD_DC_IP` as the DC's DNS name, port 88 open, correct time) or a certificate on the DC (README, section 5) |
 | *insufficientAccessRights* | You lack rights on this OU in AD (delegation) |
 | *This account is protected* | Member of a privileged group. Intended protection |

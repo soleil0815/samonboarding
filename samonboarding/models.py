@@ -2,6 +2,8 @@
 # Copyright (C) 2026 Die SAMONBOARDING-Autoren
 """Pydantic models for the API requests."""
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -156,6 +158,12 @@ class CertUploadModel(BaseModel):
 
 class CertSelfSignedModel(BaseModel):
     names: list[str] = []
+
+
+class DcPinDecisionModel(BaseModel):
+    host: str
+    fingerprint: str = ""
+    action: Literal["approve", "discard"] = "approve"
 
 
 class PeopleSearchModel(BaseModel):

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
 from ldap3.core.exceptions import LDAPBindError
 
 from .. import datastate, updatecheck
+from .. import dc_pins as dc_pins_mod
 from ..audit import audit
 from ..config import (
     CONFIG_FILE,
@@ -17,7 +18,7 @@ from ..config import (
     default_offboarding_config,
 )
 from ..dn import base_dn
-from ..ldap_client import detect_directory, directory_info, ldap_connection, unverified_ldaps
+from ..ldap_client import detect_directory, directory_info, ldap_connection, remember_dc_names, unverified_ldaps
 from ..models import LoginModel
 from ..permissions import check_user_role, is_admin
 from ..sessions import (
@@ -57,6 +58,12 @@ def get_host_notices(user: dict = Depends(get_current_user)):
         notices.append(dict(update, kind="update"))
     if unverified_ldaps():
         notices.append({"kind": "ldaps-unverified"})
+    try:
+        waiting = dc_pins_mod.pending()
+    except dc_pins_mod.PinStoreError:
+        waiting = {}  # nobody can sign in then anyway - the sign-in message explains it
+    if waiting:
+        notices.append({"kind": "dc-pending", "count": len(waiting)})
     from .offboarding import target_inside_sources  # late: avoids a circular import
 
     if target_inside_sources(load_json(OFFBOARDING_CONFIG_FILE, default_offboarding_config)):
@@ -144,6 +151,8 @@ def login(credentials: LoginModel, request: Request, response: Response):
         with ldap_connection(cfg["dc_ip"], bind_user, credentials.password) as conn:
             role, role_err, user_mail, sam = check_user_role(conn, base_dn(domain), clean_user, bind_user)
             detect_directory(conn)
+            if role:
+                remember_dc_names(conn, base_dn(domain))
     except LDAPBindError as e:
         throttle_fail(key)
         audit(

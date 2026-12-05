@@ -78,6 +78,15 @@ OFFBOARD_RETENTION_DAYS = max(0, _env_int("OFFBOARD_RETENTION_DAYS", 180))
 CUSTOM_OPERATOR_GROUP = os.environ.get("CUSTOM_OPERATOR_GROUP", "").strip().lower()
 
 LDAP_CA_FILE = os.environ.get("LDAP_CA_FILE", "").strip()
+# Without LDAP_CA_FILE: auto = trust the DC's LDAPS certificate on first contact and remember (pin) it - later
+# connections must lead to the same certificate (dc_pins.py); trust = do not check (as before 2.13.0)
+LDAP_CERT_MODE = os.environ.get("LDAP_CERT_MODE", "").strip().lower()
+LDAP_CERT_MODE = LDAP_CERT_MODE if LDAP_CERT_MODE in ("auto", "trust") else "auto"
+# A further DC (another address of the configured name) with a self-signed certificate (Samba): approve = only
+# after an administrator approved it (anyone can put any name into a self-signed certificate), auto = trust it
+PIN_NEW_DC = os.environ.get("PIN_NEW_DC", "").strip().lower()
+PIN_NEW_DC = PIN_NEW_DC if PIN_NEW_DC in ("approve", "auto") else "approve"
+DC_PINS_FILE = str(DATA_DIR / "dc-zertifikate.json")
 
 LDAP_ALLOW_PLAIN = _env_bool("LDAP_ALLOW_PLAIN", False)
 LDAP_SASL_ENCRYPTION = _env_bool("LDAP_SASL_ENCRYPTION", True)
@@ -100,7 +109,7 @@ LOGIN_MAX_ATTEMPTS = max(1, _env_int("LOGIN_MAX_ATTEMPTS", 5))
 
 LOGIN_LOCK_SECONDS = max(1, _env_int("LOGIN_LOCK_MINUTES", 5)) * 60
 
-VERSION = "2.12.0"
+VERSION = "2.13.0"
 
 default_config = {
     "domain": os.environ.get("AD_DOMAIN", "").strip() or "firma.local",

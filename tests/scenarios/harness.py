@@ -236,6 +236,7 @@ os.environ["AD_DOMAIN"] = "test.local"
 os.environ["LOGIN_MAX_ATTEMPTS"] = "3"
 os.environ["LDAP_ALLOW_PLAIN"] = "true"  # the fallback logic is deliberately tested too
 os.environ["LDAP_SASL_ENCRYPTION"] = "false"  # the simulated DC speaks simple binds only (sealing: test_ldap_seal.py)
+os.environ["LDAP_CERT_MODE"] = "trust"  # the simulated DC has no certificate (pinning: test_dc_pins.py)
 os.environ["DATA_DIR"] = tmp + "/data"
 
 sys.path.insert(0, ROOT)

@@ -1087,6 +1087,44 @@
   "Dateiserver nicht erreichbar.": "File server not reachable.",
   "Die Freigabe oder der übergeordnete Ordner existiert nicht.": "The share or the parent folder does not exist.",
   "Ursache im Programmprotokoll unter „Berichte“.": "Cause in the program log under “Reports”."
+,
+  "Nicht freigegeben: Der Eintrag wartet nicht mehr oder das Zertifikat hat sich inzwischen geändert. Bitte die Seite neu laden und den Fingerabdruck erneut vergleichen.": "Not approved: the entry is no longer waiting or the certificate has changed in the meantime. Please reload the page and compare the fingerprint again.",
+  "Für diesen Eintrag wartet nichts auf Freigabe.": "Nothing is waiting for approval for this entry.",
+  "Nur Administratoren dürfen die DC-Zertifikate verwalten.": "Only administrators may manage the DC certificates.",
+  "Keine TLS-Verbindung zum Domain Controller.": "No TLS connection to the domain controller.",
+  "Der Domain Controller zeigt ein anderes Zertifikat als beim ersten Kontakt - die Anmeldung wurde aus Sicherheitsgründen abgebrochen, das Passwort wurde nicht gesendet. Wurde das Zertifikat des DC absichtlich gewechselt (neue CA), auf dem Server zurücksetzen: docker compose exec samonboarding python -m samonboarding.dc_pins reset": "The domain controller presents a different certificate than on first contact - the sign-in was stopped for security reasons, the password was not sent. If the DC's certificate was changed deliberately (new CA), reset it on the server: docker compose exec samonboarding python -m samonboarding.dc_pins reset",
+  "Vertrauenswürdige DC-Zertifikate": "Trusted DC certificates",
+  "Die Gegenrichtung zum HTTPS-Zertifikat: Damit prüft SAMONBOARDING, dass es wirklich mit Ihrem Domain Controller spricht. Das LDAPS-Zertifikat eines DC wird beim ersten Kontakt automatisch vertraut und gemerkt (die ausstellende CA, bei Samba das Zertifikat selbst). Ändert es sich später auf eine andere CA, wird die Verbindung abgelehnt, bevor ein Passwort gesendet wird (Schutz vor Man-in-the-Middle). Ein vom DC erneuertes Zertifikat derselben CA gilt weiter.": "The other direction from the HTTPS certificate: this is how SAMONBOARDING checks that it really talks to your domain controller. A DC's LDAPS certificate is trusted automatically on first contact and remembered (the issuing CA; with Samba the certificate itself). If it later changes to another CA, the connection is refused before any password is sent (protection against man-in-the-middle). A certificate renewed by the same CA keeps working.",
+  "Wartet auf Freigabe": "Waiting for approval",
+  "Ein weiterer DC mit selbst ausgestelltem Zertifikat hat sich gemeldet. Vergleichen Sie den Fingerabdruck mit dem Zertifikat auf dem DC, bevor Sie ihn freigeben – den Namen in einem solchen Zertifikat kann jeder selbst eintragen.": "A further DC with a self-signed certificate has appeared. Compare the fingerprint with the certificate on the DC before approving it – anyone can put any name into such a certificate.",
+  "Domain Controller": "Domain controller",
+  "Zuletzt gesehen": "Last seen",
+  "Zurücksetzen nach einem gewollten Zertifikatswechsel (aus Sicherheitsgründen nur auf dem Server):": "Reset after a deliberate certificate change (for security reasons on the server only):",
+  "Verbindung zum DC:": "Connection to the DC:",
+  "LDAPS (verschlüsselt, Zertifikat geprüft)": "LDAPS (encrypted, certificate checked)",
+  "Port 389, verschlüsselt mit Kerberos (der DC weist sich aus)": "Port 389, encrypted with Kerberos (the DC proves its identity)",
+  "Port 389, verschlüsselt mit NTLM (ohne Zertifikat)": "Port 389, encrypted with NTLM (without a certificate)",
+  "Port 389, UNVERSCHLÜSSELT (LDAP_ALLOW_PLAIN)": "Port 389, UNENCRYPTED (LDAP_ALLOW_PLAIN)",
+  "LDAPS (verschlüsselt, Zertifikat NICHT geprüft – LDAP_CERT_MODE=trust)": "LDAPS (encrypted, certificate NOT checked – LDAP_CERT_MODE=trust)",
+  "LDAPS (verschlüsselt, Zertifikat geprüft mit LDAP_CA_FILE)": "LDAPS (encrypted, certificate checked with LDAP_CA_FILE)",
+  "Automatisches Merken ist ausgeschaltet (": "Automatic pinning is switched off (",
+  "Noch kein Zertifikat gemerkt – das passiert bei der nächsten Anmeldung über LDAPS.": "No certificate pinned yet – this happens at the next sign-in via LDAPS.",
+  "Keine gemerkten Zertifikate.": "No pinned certificates.",
+  "Freigeben": "Approve",
+  "Verwerfen": "Discard",
+  "DC-Zertifikate konnten nicht gelesen werden.": "The DC certificates could not be read.",
+  "Das hat nicht geklappt.": "That did not work.",
+  "DC freigegeben – sein Zertifikat ist jetzt gemerkt.": "DC approved – its certificate is pinned now.",
+  "Wartender Eintrag verworfen.": "Waiting entry discarded.",
+  "Ein weiterer Domain Controller wartet auf Freigabe.": "A further domain controller waits for approval.",
+  "Er hat ein selbst ausgestelltes Zertifikat. Bitte unter Einstellungen → Zertifikat (Vertrauenswürdige DC-Zertifikate) den Fingerabdruck mit dem Zertifikat auf dem DC vergleichen und ihn freigeben oder verwerfen.": "It has a self-signed certificate. Please compare the fingerprint with the certificate on the DC under Settings → Certificate (Trusted DC certificates) and approve or discard it.",
+  "Die Verbindung läuft über LDAPS ohne Zertifikatsprüfung (LDAP_CERT_MODE=trust): Ein Gerät, das sich im Netz als Domain Controller ausgibt, könnte die Passwörter der Angemeldeten mitlesen. Abhilfe: in der .env": "The connection uses LDAPS without a certificate check (LDAP_CERT_MODE=trust): a device on the network posing as the domain controller could read the passwords of those signing in. Remedy: in the .env set",
+  "setzen (Zertifikat beim ersten Kontakt merken) und": "(remember the certificate on first contact) and run",
+  "ausführen (siehe README, Abschnitt Active Directory).": "(see README, section Active Directory)."
+,
+  "Zum Freigeben fehlt der Fingerabdruck des Zertifikats.": "The certificate's fingerprint is missing for the approval.",
+  "Die Datei der gemerkten DC-Zertifikate (data/dc-zertifikate.json) ist nicht lesbar - Anmeldungen werden abgelehnt, bis sie auf dem Server zurückgesetzt ist: docker compose exec samonboarding python -m samonboarding.dc_pins reset": "The file of the remembered DC certificates (data/dc-zertifikate.json) cannot be read - sign-ins are refused until it is reset on the server: docker compose exec samonboarding python -m samonboarding.dc_pins reset",
+  "Die gemerkten Zertifikate der Domain Controller (data/dc-zertifikate.json) sind nicht lesbar oder nicht speicherbar - die Anmeldung wurde aus Sicherheitsgründen abgebrochen. Auf dem Server prüfen (Speicherplatz, Rechte) oder zurücksetzen: docker compose exec samonboarding python -m samonboarding.dc_pins reset": "The remembered certificates of the domain controllers (data/dc-zertifikate.json) cannot be read or saved - the sign-in was stopped for security reasons. Check on the server (disk space, permissions) or reset: docker compose exec samonboarding python -m samonboarding.dc_pins reset"
  },
  "patterns": [
   [
@@ -2016,6 +2054,10 @@
   [
    "Langsam: {0} – üblich {1} s, bis {2} s, davon {3} {4} s.",
    "Slow: {0} – usually {1} s, up to {2} s, of which {3} {4} s."
+  ],
+  [
+   "Ein weiterer Domain Controller ({0}) mit selbst ausgestelltem Zertifikat wartet auf Freigabe. Ein Administrator gibt ihn unter Einstellungen → Zertifikat frei (Fingerabdruck vorher mit dem DC vergleichen) - oder auf dem Server: docker compose exec samonboarding python -m samonboarding.dc_pins approve \"{1}\". Bitte erneut anmelden; vielleicht antwortet dann ein bekannter DC.",
+   "A further domain controller ({0}) with a self-signed certificate waits for approval. An administrator approves it under Settings → Certificate (compare the fingerprint with the DC first) - or on the server: docker compose exec samonboarding python -m samonboarding.dc_pins approve \"{1}\". Please sign in again; perhaps a known DC answers then."
   ]
  ],
  "textSlots": {

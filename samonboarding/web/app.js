@@ -732,8 +732,11 @@ async function loadHostNotices() {
     if(notices.some(n => n.kind === 'offboarding-target-nested')) parts.push('<p class="font-semibold mb-1"><i class="fa-solid fa-circle-info mr-1"></i> <span>Die OU für offgeboardete Konten liegt in einer Quell-OU.</span></p>'
         + '<p class="text-xs leading-6"><span>Offgeboardete Konten erscheinen dann weiter in den Listen und können erneut offgeboardet werden. Bitte unter „Austritt“ eine OU außerhalb der Quell-OUs wählen.</span></p>');
     if(notices.some(n => n.kind === 'ldaps-unverified')) parts.push('<p class="font-semibold mb-1"><i class="fa-solid fa-shield-halved mr-1"></i> <span>Das Zertifikat des Domain Controllers wird nicht geprüft.</span></p>'
-        + '<p class="text-xs leading-6"><span>Die Verbindung läuft über LDAPS ohne Zertifikatsprüfung: Ein Gerät, das sich im Netz als Domain Controller ausgibt, könnte die Passwörter der Angemeldeten mitlesen. Abhilfe: das CA-Zertifikat des Domain Controllers als data/ca.pem ablegen, in der .env</span> '
-        + commandHtml('LDAP_CA_FILE=/app/data/ca.pem') + ' <span>setzen und den Container neu starten (siehe README, Abschnitt Active Directory).</span></p>');
+        + '<p class="text-xs leading-6"><span>Die Verbindung läuft über LDAPS ohne Zertifikatsprüfung (LDAP_CERT_MODE=trust): Ein Gerät, das sich im Netz als Domain Controller ausgibt, könnte die Passwörter der Angemeldeten mitlesen. Abhilfe: in der .env</span> '
+        + commandHtml('LDAP_CERT_MODE=auto') + ' <span>setzen (Zertifikat beim ersten Kontakt merken) und</span> ' + commandHtml('sudo docker compose up -d') + ' <span>ausführen (siehe README, Abschnitt Active Directory).</span></p>');
+    const pending = notices.find(n => n.kind === 'dc-pending');
+    if(pending) parts.push('<p class="font-semibold mb-1"><i class="fa-solid fa-server mr-1"></i> <span>Ein weiterer Domain Controller wartet auf Freigabe.</span></p>'
+        + '<p class="text-xs leading-6"><span>Er hat ein selbst ausgestelltes Zertifikat. Bitte unter Einstellungen → Zertifikat (Vertrauenswürdige DC-Zertifikate) den Fingerabdruck mit dem Zertifikat auf dem DC vergleichen und ihn freigeben oder verwerfen.</span></p>');
     const html = parts.join('<hr class="my-3 border-sky-500/30">');
     if(!html) { box.classList.add('hidden'); box.innerHTML = ''; box.dataset.html = ''; return; }
     if(box.dataset.html !== html) { box.dataset.html = html; box.innerHTML = html; }  // do not re-announce unchanged notes
@@ -2300,7 +2303,7 @@ async function switchTab(targetTab) {
     if(main) main.scrollTop = 0;
     currentTab = targetTab;
     if(targetTab === 'reports') { await loadReports(); return; }
-    if(targetTab === 'cert') { await loadCertificate(); return; }
+    if(targetTab === 'cert') { await Promise.all([loadCertificate(), loadDcPins()]); return; }
     if(targetTab === 'diagnose') return;  // built only on request (preview/download)
     if(targetTab === 'faq') { await loadManual(); return; }
 
@@ -2871,6 +2874,76 @@ async function createSelfSigned() {
         renderCertificate(data.certificate);
         showToast(data.live ? 'Selbstsigniertes Zertifikat erzeugt und aktiv.' : 'Selbstsigniertes Zertifikat erzeugt. Aktiv nach Neustart.', 'success');
     } catch(e) { showToast('Erzeugen fehlgeschlagen.', 'error'); }
+}
+
+// ---------------------------------------------------------------
+// Trusted DC certificates (pinned on first contact, dc_pins.py)
+// ---------------------------------------------------------------
+const DC_TRANSPORT_TEXT = {
+    'ldaps': 'LDAPS (verschlüsselt, Zertifikat geprüft)',
+    'ldap-sealed-kerberos': 'Port 389, verschlüsselt mit Kerberos (der DC weist sich aus)',
+    'ldap-sealed-ntlm': 'Port 389, verschlüsselt mit NTLM (ohne Zertifikat)',
+    'ldap-plain': 'Port 389, UNVERSCHLÜSSELT (LDAP_ALLOW_PLAIN)'
+};
+
+function fingerprintHtml(fp) {
+    const f = String(fp || '').toLowerCase();
+    return `<span class="font-mono text-[11px] text-slate-200" translate="no">${esc(f.slice(0, 32))}<br>${esc(f.slice(32))}</span>`;
+}
+
+function renderDcPins(data) {
+    const mode = document.getElementById('dcpins-mode');
+    const rows = document.getElementById('dcpins-rows');
+    if(!mode || !rows) return;
+    let transport = DC_TRANSPORT_TEXT[data.transport] || '';
+    if(data.transport === 'ldaps' && data.mode === 'trust') transport = 'LDAPS (verschlüsselt, Zertifikat NICHT geprüft – LDAP_CERT_MODE=trust)';
+    if(data.transport === 'ldaps' && data.mode === 'verify') transport = 'LDAPS (verschlüsselt, Zertifikat geprüft mit LDAP_CA_FILE)';
+    const parts = [];
+    if(transport) parts.push(`<span>Verbindung zum DC:</span> <span class="${data.transport === 'ldap-plain' || (data.transport === 'ldaps' && data.mode === 'trust') ? 'text-amber-300' : 'text-slate-200'}">${esc(transport)}</span>`);
+    if(data.mode === 'verify') parts.push('<span>Das Zertifikat wird mit der CA-Datei aus <span class="font-mono" translate="no">LDAP_CA_FILE</span> geprüft – gemerkte Zertifikate werden dann nicht verwendet.</span>');
+    if(data.mode === 'trust') parts.push('<span class="text-amber-300">Automatisches Merken ist ausgeschaltet (<span class="font-mono" translate="no">LDAP_CERT_MODE=trust</span>).</span>');
+    mode.innerHTML = parts.join('<br>');
+    const pins = data.pins || [];
+    rows.innerHTML = pins.length ? pins.map(p => `<tr class="border-t border-slate-800 align-top">
+        <td class="py-2 pr-3 font-mono text-slate-200" translate="no">${esc(p.host)}</td>
+        <td class="py-2 pr-3 text-slate-200 break-words max-w-[22rem]"><span translate="no">${esc(p.subject)}</span> <span class="text-slate-500">(${p.isCa ? 'CA' : 'DC'})</span></td>
+        <td class="py-2 pr-3">${fingerprintHtml(p.fingerprint)}</td>
+        <td class="py-2 pr-3 text-slate-200 whitespace-nowrap">${esc(String(p.notAfter || '').slice(0, 10))}</td>
+        <td class="py-2 text-slate-200 whitespace-nowrap">${esc(p.lastSeen ? fmtDateTime(p.lastSeen) : '')}</td></tr>`).join('')
+        : `<tr><td colspan="5" class="py-3 text-slate-500"><span>${data.mode === 'auto' ? 'Noch kein Zertifikat gemerkt – das passiert bei der nächsten Anmeldung über LDAPS.' : 'Keine gemerkten Zertifikate.'}</span></td></tr>`;
+    const box = document.getElementById('dcpins-pending');
+    const waiting = data.pending || [];
+    box.classList.toggle('hidden', !waiting.length);
+    document.getElementById('dcpins-pending-rows').innerHTML = waiting.map(p => `<tr class="border-t border-amber-500/20 align-top">
+        <td class="py-2 pr-3 font-mono text-slate-200" translate="no">${esc(p.host)}</td>
+        <td class="py-2 pr-3 text-slate-200 break-words max-w-[22rem]"><span translate="no">${esc(p.subject)}</span><br><span class="text-slate-500" translate="no">${esc((p.names || []).join(', '))}</span></td>
+        <td class="py-2 pr-3">${fingerprintHtml(p.fingerprint)}</td>
+        <td class="py-2 whitespace-nowrap"><button type="button" data-host="${esc(p.host)}" data-fp="${esc(p.fingerprint)}" data-on-click="decideDcPin(this.dataset.host, this.dataset.fp, 'approve')" class="btn-primary px-3 py-1.5 rounded-lg text-[11px] font-semibold text-white">Freigeben</button>
+            <button type="button" data-host="${esc(p.host)}" data-on-click="decideDcPin(this.dataset.host, '', 'discard')" class="ml-1 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-[11px] text-slate-200">Verwerfen</button></td></tr>`).join('');
+}
+
+async function loadDcPins() {
+    try {
+        const res = await fetch('/api/dc-pins');
+        const data = await res.json().catch(() => ({}));
+        if(!res.ok) { showToast(detailText(data.detail) || 'DC-Zertifikate konnten nicht gelesen werden.', 'error'); return; }
+        renderDcPins(data);
+    } catch(e) { showToast('DC-Zertifikate konnten nicht gelesen werden.', 'error'); }
+}
+
+async function decideDcPin(host, fingerprint, action) {
+    const question = action === 'approve'
+        ? `Zertifikat von ${host} freigeben?\n\nFingerabdruck (SHA-256):\n${fingerprint}\n\nNur freigeben, wenn er mit dem Zertifikat auf dem DC übereinstimmt.`
+        : `Wartenden Eintrag ${host} verwerfen? Meldet sich der DC wieder, wartet er erneut auf Freigabe.`;
+    if(!confirm(question)) return;
+    try {
+        const res = await fetch('/api/dc-pins/decide', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({host, fingerprint, action})});
+        const data = await res.json().catch(() => ({}));
+        if(!res.ok) { showToast(detailText(data.detail) || 'Das hat nicht geklappt.', 'error'); await loadDcPins(); return; }
+        showToast(action === 'approve' ? 'DC freigegeben – sein Zertifikat ist jetzt gemerkt.' : 'Wartender Eintrag verworfen.', 'success');
+        await loadDcPins();
+        if(typeof loadHostNotices === 'function') loadHostNotices();
+    } catch(e) { showToast('Das hat nicht geklappt.', 'error'); }
 }
 
 function openReportsDelete() {
