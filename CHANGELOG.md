@@ -7,6 +7,12 @@ Update on the server: `sudo sh update.sh` or `docker compose pull && docker comp
 
 Entries starting with "Security:" or "Fixed:" are marked accordingly in the interface.
 
+## 2.13.0-s1 – 2026-12-08
+- Security: security update without program changes: same program, updated packages.
+- npm packages (only for building the interface, not in the image):
+  - @fontsource-variable/inter `5.3.0` → `5.3.1`
+  - @fontsource/ibm-plex-mono `5.3.0` → `5.3.2`
+
 ## 2.13.0 – 2026-12-05
 - Security: the DC's LDAPS certificate is now checked without importing anything – like in SAMAUDIT. On the first LDAPS connection the program remembers the certificate (the issuing CA; with Samba the certificate itself) in `data/dc-zertifikate.json` and checks every sign-in against it **before the password is sent**. A certificate renewed by the same CA keeps working; another CA, another name or a certificate that is not a server certificate is refused with a clear message. Until then the notice "the DC's certificate is not checked" no longer appears. With Kerberos the certificate is remembered without sending a password; once remembered, the DC is never reached via NTLM or unencrypted on port 389 again (Kerberos stays allowed). A damaged pin file refuses sign-ins instead of starting over.
   - **Settings → Certificate** has a new section *Trusted DC certificates*: every remembered DC with certificate, fingerprint, validity and last use, and how the connection currently works.

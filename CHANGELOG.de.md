@@ -7,6 +7,12 @@ Update auf dem Server: `sudo sh update.sh` oder `docker compose pull && docker c
 
 Einträge, die mit „Sicherheit:“ oder „Behoben:“ beginnen, werden in der Oberfläche entsprechend markiert.
 
+## 2.13.0-s1 – 2026-12-08
+- Sicherheit: Sicherheitsupdate ohne Programmänderung: gleiches Programm, aktualisierte Pakete.
+- npm-Pakete (nur beim Bauen der Oberfläche, nicht im Image):
+  - @fontsource-variable/inter `5.3.0` → `5.3.1`
+  - @fontsource/ibm-plex-mono `5.3.0` → `5.3.2`
+
 ## 2.13.0 – 2026-12-05
 - Sicherheit: Das LDAPS-Zertifikat des DC wird jetzt geprüft, ohne dass etwas importiert werden muss – wie in SAMAUDIT. Bei der ersten LDAPS-Verbindung merkt sich das Programm das Zertifikat (die ausstellende CA, bei Samba das Zertifikat selbst) in `data/dc-zertifikate.json` und prüft danach jede Anmeldung dagegen, **bevor das Passwort gesendet wird**. Ein von derselben CA erneuertes Zertifikat gilt weiter; eine andere CA, ein anderer Name oder ein Zertifikat, das kein Serverzertifikat ist, wird mit einer klaren Meldung abgelehnt. Der Hinweis „Das Zertifikat des Domain Controllers wird nicht geprüft“ entfällt damit. Mit Kerberos wird das Zertifikat gemerkt, ohne ein Passwort zu senden; danach wird der DC nie mehr per NTLM oder unverschlüsselt über Port 389 erreicht (Kerberos bleibt erlaubt). Eine beschädigte Datei der gemerkten Zertifikate lehnt Anmeldungen ab, statt neu anzufangen.
   - **Einstellungen → Zertifikat** hat einen neuen Bereich *Vertrauenswürdige DC-Zertifikate*: jeder gemerkte DC mit Zertifikat, Fingerabdruck, Gültigkeit und letzter Nutzung, dazu, wie die Verbindung gerade läuft.
