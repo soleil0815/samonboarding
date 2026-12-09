@@ -7,6 +7,14 @@ Update auf dem Server: `sudo sh update.sh` oder `docker compose pull && docker c
 
 Einträge, die mit „Sicherheit:“ oder „Behoben:“ beginnen, werden in der Oberfläche entsprechend markiert.
 
+## 2.13.0-s2 – 2026-12-09
+- Sicherheit: Sicherheitsupdate ohne Programmänderung: gleiches Programm, aktualisierte Pakete.
+- Basis-Images:
+  - Node (node): `24.23.0-trixie-slim@83079001d4ca` → `24.24.0-trixie-slim@dba4ec110a0d`
+- Debian-Pakete:
+  - libc-bin `2.41-12+deb13u5` → `2.41-12+deb13u6`
+  - libc6 `2.41-12+deb13u5` → `2.41-12+deb13u6`
+
 ## 2.13.0-s1 – 2026-12-08
 - Sicherheit: Sicherheitsupdate ohne Programmänderung: gleiches Programm, aktualisierte Pakete.
 - npm-Pakete (nur beim Bauen der Oberfläche, nicht im Image):

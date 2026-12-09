@@ -1,5 +1,5 @@
 # All Debian packages in the finished image per architecture (<arch> name=version), from the Debian
-# snapshot in images.lock (20261208T150000Z). Written by scripts/pins.py os-lock; every build is compared.
+# snapshot in images.lock (20261209T180000Z). Written by scripts/pins.py os-lock; every build is compared.
 # Debian sometimes rebuilds a package for one architecture only (version with '+b1').
 amd64 base-files=13.8+deb13u8
 amd64 base-passwd=3.6.7
@@ -24,8 +24,8 @@ amd64 libaudit1=1:4.0.2-2+deb13u1
 amd64 libblkid1=2.41.5-0+deb13u1
 amd64 libbsd0=0.12.2-2
 amd64 libbz2-1.0=1.0.8-6
-amd64 libc-bin=2.41-12+deb13u5
-amd64 libc6=2.41-12+deb13u5
+amd64 libc-bin=2.41-12+deb13u6
+amd64 libc6=2.41-12+deb13u6
 amd64 libcap-ng0=0.8.5-4+b1
 amd64 libcap2=1:2.75-10+deb13u1+b3
 amd64 libcom-err2=1.47.2-3+b12
@@ -110,8 +110,8 @@ arm64 libaudit1=1:4.0.2-2+deb13u1
 arm64 libblkid1=2.41.5-0+deb13u1
 arm64 libbsd0=0.12.2-2
 arm64 libbz2-1.0=1.0.8-6
-arm64 libc-bin=2.41-12+deb13u5
-arm64 libc6=2.41-12+deb13u5
+arm64 libc-bin=2.41-12+deb13u6
+arm64 libc6=2.41-12+deb13u6
 arm64 libcap-ng0=0.8.5-4+b1
 arm64 libcap2=1:2.75-10+deb13u1+b3
 arm64 libcom-err2=1.47.2-3+b12

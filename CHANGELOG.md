@@ -7,6 +7,14 @@ Update on the server: `sudo sh update.sh` or `docker compose pull && docker comp
 
 Entries starting with "Security:" or "Fixed:" are marked accordingly in the interface.
 
+## 2.13.0-s2 – 2026-12-09
+- Security: security update without program changes: same program, updated packages.
+- Base images:
+  - Node (node): `24.23.0-trixie-slim@83079001d4ca` → `24.24.0-trixie-slim@dba4ec110a0d`
+- Debian packages:
+  - libc-bin `2.41-12+deb13u5` → `2.41-12+deb13u6`
+  - libc6 `2.41-12+deb13u5` → `2.41-12+deb13u6`
+
 ## 2.13.0-s1 – 2026-12-08
 - Security: security update without program changes: same program, updated packages.
 - npm packages (only for building the interface, not in the image):
