@@ -7,6 +7,20 @@ Update on the server: `sudo sh update.sh` or `docker compose pull && docker comp
 
 Entries starting with "Security:" or "Fixed:" are marked accordingly in the interface.
 
+## 2.13.0-s3 – 2026-12-16
+- Security: security update without program changes: same program, updated packages.
+- Debian packages:
+  - login.defs `1:4.17.4-2+deb13u1` → `1:4.17.5-0+deb13u1`
+  - passwd `1:4.17.4-2+deb13u1` → `1:4.17.5-0+deb13u1`
+- Python packages:
+  - idna `3.21` → `3.22`
+  - urllib3 `2.8.0` → `2.8.1`
+- npm packages (only for building the interface, not in the image):
+  - @fontsource-variable/inter `5.3.1` → `5.3.2`
+  - fastq `1.20.3` → `1.20.5`
+  - is-core-module `2.18.0` → `2.19.0`
+  - postcss `8.5.34` → `8.5.35`
+
 ## 2.13.0-s2 – 2026-12-09
 - Security: security update without program changes: same program, updated packages.
 - Base images:

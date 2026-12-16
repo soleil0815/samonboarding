@@ -3,4 +3,4 @@
 # DEBIAN_SNAPSHOT: Debian packages from snapshot.debian.org as of this time (same time = same packages).
 PYTHON_IMAGE=python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 NODE_IMAGE=node:24.24.0-trixie-slim@sha256:dba4ec110a0d6a2f5c030319586a231e634325e344b80577e25f9cbf303aa6f7
-DEBIAN_SNAPSHOT=20261209T180000Z
+DEBIAN_SNAPSHOT=20261216T150000Z

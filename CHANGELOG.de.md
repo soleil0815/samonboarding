@@ -7,6 +7,20 @@ Update auf dem Server: `sudo sh update.sh` oder `docker compose pull && docker c
 
 Einträge, die mit „Sicherheit:“ oder „Behoben:“ beginnen, werden in der Oberfläche entsprechend markiert.
 
+## 2.13.0-s3 – 2026-12-16
+- Sicherheit: Sicherheitsupdate ohne Programmänderung: gleiches Programm, aktualisierte Pakete.
+- Debian-Pakete:
+  - login.defs `1:4.17.4-2+deb13u1` → `1:4.17.5-0+deb13u1`
+  - passwd `1:4.17.4-2+deb13u1` → `1:4.17.5-0+deb13u1`
+- Python-Pakete:
+  - idna `3.21` → `3.22`
+  - urllib3 `2.8.0` → `2.8.1`
+- npm-Pakete (nur beim Bauen der Oberfläche, nicht im Image):
+  - @fontsource-variable/inter `5.3.1` → `5.3.2`
+  - fastq `1.20.3` → `1.20.5`
+  - is-core-module `2.18.0` → `2.19.0`
+  - postcss `8.5.34` → `8.5.35`
+
 ## 2.13.0-s2 – 2026-12-09
 - Sicherheit: Sicherheitsupdate ohne Programmänderung: gleiches Programm, aktualisierte Pakete.
 - Basis-Images:
