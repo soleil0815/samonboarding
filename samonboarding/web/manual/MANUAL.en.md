@@ -64,6 +64,7 @@ Good to know:
 
 1. Open the address in the browser, e.g. `https://server:9500`. With a self-signed certificate the browser warns the first time; an administrator can install a proper certificate (see [Certificate](#14-certificate)).
 2. Sign in with your **AD user name** (e.g. `jdoe`, without the domain) and your AD password.
+3. After the first successful sign-in the browser offers to save the password and then fills in user name and password itself. Chrome and Edge do this only with a valid certificate (your own certificate whose CA the computer trusts), not with the self-signed one.
 
 The session ends
 

@@ -10,7 +10,7 @@
 // is never evaluated as code: it is parsed into calls of global functions with a fixed set of arguments -
 // literals ('text', numbers, true/false/null), event, this, this.value, this.checked and this.dataset.<name>.
 // ---------------------------------------------------------------
-const ACTION_EVENTS = ['click', 'change', 'input', 'keydown', 'mousemove'];
+const ACTION_EVENTS = ['click', 'change', 'input', 'keydown', 'mousemove', 'submit'];
 const actionCache = new Map();
 
 function parseActions(text) {
@@ -850,10 +850,21 @@ let adData = { ous: [], groups: [], users: [], countries: [] };
 let templates = [];
 let lastCreatedUser = {};
 
-function handleLoginKey(event) {
-    if(event.key === 'Enter') {
-        performLogin();
-    }
+// The sign-in is a real form (button and Enter submit it), so that browsers recognise it and offer to save the
+// password. It is still sent in the background - the page does not reload.
+function submitLogin(event) {
+    if(event && event.preventDefault) event.preventDefault();
+    performLogin();
+}
+
+// Tell the browser that the sign-in worked: Chrome and Edge then offer to save the password (Firefox and Safari
+// recognise the submitted form). Only after a successful sign-in - a wrong password is never offered for saving.
+function rememberLogin(username, password) {
+    try {
+        if(typeof window !== 'undefined' && window.PasswordCredential && navigator.credentials && navigator.credentials.store) {
+            navigator.credentials.store(new window.PasswordCredential({id: username, password, name: username})).catch(() => {});
+        }
+    } catch(e) { /* not supported - the form detection of the browser remains */ }
 }
 
 // ---------------------------------------------------------------
@@ -946,6 +957,8 @@ async function performLogin() {
     setLoginBusy(false);
     if(res.ok) {
         const data = await res.json();
+        rememberLogin(username, password);
+        document.getElementById('login-pass').value = '';  // the password does not stay in the page
         currentUserRole = data.role;
         currentLoggedInUsername = data.user.toLowerCase();
         document.getElementById('login-screen').classList.add('hidden');
