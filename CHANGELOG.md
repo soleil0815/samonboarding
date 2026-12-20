@@ -7,6 +7,9 @@ Update on the server: `sudo sh update.sh` or `docker compose pull && docker comp
 
 Entries starting with "Security:" or "Fixed:" are marked accordingly in the interface.
 
+## 2.13.1 – 2026-12-20
+- Fixed: browsers never offered to save the password at sign-in and could not fill it in. The sign-in is now a real form: after a successful sign-in the browser offers to save it (Chrome and Edge only with a valid certificate, not the self-signed one) and fills in user name and password next time. A failed sign-in is never offered for saving. The page looks and works as before; the password no longer stays in the page after signing in.
+
 ## 2.13.0-s3 – 2026-12-16
 - Security: security update without program changes: same program, updated packages.
 - Debian packages:

@@ -406,24 +406,25 @@
                 <h1 id="login-heading" class="login-heading">Anmelden</h1>
                 <p class="text-sm text-slate-400 -mt-1">Mit Ihrem Domänenkonto. Die Rechte kommen aus dem AD.</p>
                 <p class="text-xs text-slate-500 -mt-2"><i class="fa-solid fa-lock mr-1"></i><span id="login-session-hint">Verschlüsselte Verbindung. Abmeldung nach 30 Minuten ohne Aktivität.</span></p>
-                <div class="space-y-4">
+                <!-- a real form, so that the browser recognises the sign-in and offers to save the password -->
+                <form id="login-form" class="space-y-4" method="post" action="/api/login" autocomplete="on" data-on-submit="submitLogin(event)">
                     <div>
                         <label id="lbl-user" for="login-user" class="field-label">Benutzername</label>
                         <div class="relative">
                             <i class="fa-solid fa-user input-icon"></i>
-                            <input type="text" id="login-user" autocomplete="username" data-on-keydown="handleLoginKey(event)" placeholder="administrator" class="input-lg pl-10">
+                            <input type="text" id="login-user" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" required placeholder="administrator" class="input-lg pl-10">
                         </div>
                     </div>
                     <div>
                         <label id="lbl-pass" for="login-pass" class="field-label">Passwort</label>
                         <div class="relative">
                             <i class="fa-solid fa-lock input-icon"></i>
-                            <input type="password" id="login-pass" autocomplete="current-password" data-on-keydown="handleLoginKey(event)" placeholder="••••••••••••" class="input-lg pl-10">
+                            <input type="password" id="login-pass" name="password" autocomplete="current-password" required placeholder="••••••••••••" class="input-lg pl-10">
                         </div>
                     </div>
-                    <button data-on-click="performLogin()" id="btn-login" class="btn-primary btn-xl w-full">Anmelden</button>
+                    <button type="submit" id="btn-login" class="btn-primary btn-xl w-full">Anmelden</button>
                     <p id="login-status" class="hidden text-xs text-slate-400 text-center" role="status">Anmeldung am Domain Controller, Berechtigungen werden geprüft …</p>
-                </div>
+                </form>
                 <p class="login-foot"><a class="privacy-link" href="https://github.com/soleil0815/samonboarding" target="_blank" rel="noopener noreferrer" title="Quellcode">Open Source unter AGPL-3.0-or-later</a> · <button type="button" class="privacy-link" data-on-click="openPrivacy()">Datenschutz</button> · <a class="privacy-link" href="https://helfi.space" target="_blank" rel="noopener noreferrer">helfi.space</a></p>
             </section>
         </div>

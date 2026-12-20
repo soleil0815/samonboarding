@@ -7,6 +7,9 @@ Update auf dem Server: `sudo sh update.sh` oder `docker compose pull && docker c
 
 Einträge, die mit „Sicherheit:“ oder „Behoben:“ beginnen, werden in der Oberfläche entsprechend markiert.
 
+## 2.13.1 – 2026-12-20
+- Behoben: Browser haben beim Anmelden nie angeboten, das Passwort zu speichern, und konnten es nicht ausfüllen. Die Anmeldung ist jetzt ein echtes Formular: Nach einer erfolgreichen Anmeldung bietet der Browser das Speichern an (Chrome und Edge nur mit gültigem Zertifikat, nicht beim selbstsignierten) und füllt Benutzername und Passwort beim nächsten Mal aus. Eine fehlgeschlagene Anmeldung wird nie zum Speichern angeboten. Aussehen und Ablauf bleiben gleich; das Passwort bleibt nach der Anmeldung nicht mehr in der Seite stehen.
+
 ## 2.13.0-s3 – 2026-12-16
 - Sicherheit: Sicherheitsupdate ohne Programmänderung: gleiches Programm, aktualisierte Pakete.
 - Debian-Pakete:

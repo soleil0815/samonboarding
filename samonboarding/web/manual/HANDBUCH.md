@@ -62,6 +62,7 @@ Wichtig zu wissen:
 
 1. Die Adresse im Browser öffnen, z. B. `https://server:9500`. Bei einem selbstsignierten Zertifikat warnt der Browser beim ersten Mal; ein Administrator kann ein eigenes Zertifikat hinterlegen (siehe [Zertifikat](#14-zertifikat)).
 2. Mit dem **AD-Benutzernamen** (z. B. `mmustermann`, ohne Domäne) und dem AD-Passwort anmelden.
+3. Nach der ersten erfolgreichen Anmeldung bietet der Browser an, das Passwort zu speichern; danach füllt er Benutzername und Passwort selbst aus. Chrome und Edge tun das nur bei einem gültigen Zertifikat (eigenes Zertifikat, dessen CA der Rechner vertraut), nicht beim selbstsignierten.
 
 Die Sitzung endet
 
