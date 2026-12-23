@@ -166,6 +166,11 @@ class DcPinDecisionModel(BaseModel):
     action: Literal["approve", "discard"] = "approve"
 
 
+class ProcessingRecordModel(BaseModel):
+    revision: int = 0
+    values: dict[str, str] = {}
+
+
 class PeopleSearchModel(BaseModel):
     q: str = ""
 

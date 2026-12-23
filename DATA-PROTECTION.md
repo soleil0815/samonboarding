@@ -35,6 +35,7 @@ This document describes the personal data SAMONBOARDING processes: where it is k
 | Restore entries: user name, name, previous OU, groups, whether enabled, when and by whom offboarded; after a deletion attempt that removed folders but not the account, also those folder paths. **No passwords** | `data/offboarding.db` (SQLite) | Undoing an accidental offboarding |
 | Sign-in session including the signed-in admin's password (needed to bind to the DC with their own rights) | **Memory only**, never written to disk. Gone after sign-out, 30 minutes of inactivity or restart | Access with the user's own rights |
 | Configuration (SMTP account, templates, OUs) | `data/*.json` | Operation |
+| Details in the record of processing: controller, data protection officer, contact, people with access and the other texts entered by you | `data/verarbeitungsverzeichnis.json` (administrators only), until they are changed; not in the diagnostic package | Record under Art. 30 |
 | Reference list: path (DN) and objectGUID of the OUs and groups chosen in the settings and templates. **No accounts, no personal data** | `data/verweise.json` | Notice when an OU/group was renamed, moved or deleted in AD |
 | Trusted DC certificates: certificate (CA or DC), name and address of the DC, fingerprint, validity, when first and last seen; DNS names of the domain controllers; waiting DCs. **No accounts, no personal data, no passwords** | `data/dc-zertifikate.json` (until reset with `dc_pins reset`) | Recognising that it really is your own DC answering (protects the passwords at sign-in) |
 | Account lists of the modules and AD structure (names/DNs for the pickers) (cache, so that switching between pages is fast) | **In memory only**, per session; invalid after 60 seconds and removed on the next access, cleared immediately on every change, on sign-out and on restart. **No copy in a database** | Operation |
@@ -128,7 +129,7 @@ The search is a text search for the user name. Review the result before handing 
 
 ## 6. What you still have to do as the controller
 
-- [ ] **Record of processing activities** (Art. 30): add an entry. The template below helps.
+- [ ] **Record of processing activities** (Art. 30): fill in the form under *Settings → Record of processing*, save and print it (see below).
 - [ ] **Set and document retention periods** (deletion concept). Adjust the defaults if needed, including for backups of `data/`.
 - [ ] **Involve the works council**, if you have one. The reports record what administrators do, which in Germany can count as technical monitoring of performance or behaviour (§ 87(1) no. 6 BetrVG).
 - [ ] **Upload your own certificate** under *Certificate* (instead of the self-signed one) and leave `LDAP_ALLOW_PLAIN` at `false`.
@@ -138,16 +139,12 @@ The search is a text search for the user name. Review the result before handing 
 - [ ] **External mail provider** for the notifications? Then conclude or check a data processing agreement (Art. 28) with the provider and list it as a recipient in the record of processing activities.
 - [ ] Agree the use of the tool with your **data protection officer**.
 
-### Template: entry in the record of processing activities
+### Record of processing activities: the form in the program
 
-| Field | Content |
-|---|---|
-| Name | Management of user accounts in Active Directory (SAMONBOARDING) |
-| Purpose | Joiners and leavers, account maintenance, restore, deletion |
-| Legal basis | Art. 6(1)(b) GDPR with national employment law; reports: Art. 6(1)(f), Art. 32 GDPR |
-| Data subjects | Employees, external staff with an account, IT administrators |
-| Data categories | Master data (name, user name, e-mail, department, company, phone, manager), groups and OU, log data |
-| Recipients | Internal IT. Notifications to the acting employee (via your mail server or mail provider). Otherwise no third parties |
-| Third countries | None for the processing of employee data. Only the version check, which can be switched off, calls GitHub (USA); it transfers nothing but the IP address of the internet connection (`UPDATE_CHECK=false` switches it off) |
-| Retention | Changes __ days, log __ days, restore entries __ days, sessions 30 minutes of inactivity (see section 3) |
-| Measures | See section 4 |
+*Settings → Record of processing* (administrators only) replaces the former template in this place:
+
+- **The program fills in**, always from the current settings: purposes, data subjects, categories of data and where they are kept, recipients, third countries, retention periods, technical and organisational measures, rights of the data subjects.
+- **You add**: controller, data protection officer, contact, people with access, processors and your own backups, and if needed the legal basis (a suggestion is already there), impact assessment, works council and remarks.
+- **Print / PDF** gives you the finished document with lines for the signatures. Anything still missing is marked in it.
+
+The form is not legal advice; please have the data protection officer check it.

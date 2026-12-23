@@ -207,6 +207,7 @@ KNOWN_DATA_FILES = {
     datastate.PENDING_NAME,
     datastate.BACKUP_DIR_NAME,
     "verweise.json",
+    "verarbeitungsverzeichnis.json",  # record of processing activities (processing_record.py)
     "dc-zertifikate.json",  # pinned DC certificates (dc_pins.py)
     "tls",
     "diagnose",

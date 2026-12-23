@@ -7,6 +7,9 @@ Update on the server: `sudo sh update.sh` or `docker compose pull && docker comp
 
 Entries starting with "Security:" or "Fixed:" are marked accordingly in the interface.
 
+## 2.14.0 – 2026-12-23
+- New: *Settings → Record of processing* (administrators only), the form for the data protection officer and management under Art. 30 GDPR. The program fills in what it knows itself: purposes, data, recipients, retention periods and security measures, always from the current settings. You add the rest (controller, data protection officer, people with access …), save it and print it or keep it as a PDF. Missing details are marked on the page and in print. Notes show what the data protection officer will ask about, e.g. unlimited retention or unencrypted emails.
+
 ## 2.13.1 – 2026-12-20
 - Fixed: browsers never offered to save the password at sign-in and could not fill it in. The sign-in is now a real form: after a successful sign-in the browser offers to save it (Chrome and Edge only with a valid certificate, not the self-signed one) and fills in user name and password next time. A failed sign-in is never offered for saving. The page looks and works as before; the password no longer stays in the page after signing in.
 

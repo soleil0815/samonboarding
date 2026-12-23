@@ -7,6 +7,9 @@ Update auf dem Server: `sudo sh update.sh` oder `docker compose pull && docker c
 
 Einträge, die mit „Sicherheit:“ oder „Behoben:“ beginnen, werden in der Oberfläche entsprechend markiert.
 
+## 2.14.0 – 2026-12-23
+- Neu: *Einstellungen → Verarbeitungsverzeichnis* (nur Administratoren), das Formular für den Datenschutzbeauftragten und die Geschäftsführung nach Art. 30 DSGVO. Das Programm trägt selbst ein, was es weiß: Zwecke, Daten, Empfänger, Löschfristen und Schutzmaßnahmen, immer nach den aktuellen Einstellungen. Sie ergänzen den Rest (Verantwortlicher, Datenschutzbeauftragter, Personen mit Zugriff …), speichern und drucken oder als PDF sichern. Fehlende Angaben sind auf der Seite und im Ausdruck markiert. Hinweise zeigen, wonach der Datenschutzbeauftragte fragen wird, z. B. unbegrenzte Aufbewahrung oder unverschlüsselte Mails.
+
 ## 2.13.1 – 2026-12-20
 - Behoben: Browser haben beim Anmelden nie angeboten, das Passwort zu speichern, und konnten es nicht ausfüllen. Die Anmeldung ist jetzt ein echtes Formular: Nach einer erfolgreichen Anmeldung bietet der Browser das Speichern an (Chrome und Edge nur mit gültigem Zertifikat, nicht beim selbstsignierten) und füllt Benutzername und Passwort beim nächsten Mal aus. Eine fehlgeschlagene Anmeldung wird nie zum Speichern angeboten. Aussehen und Ablauf bleiben gleich; das Passwort bleibt nach der Anmeldung nicht mehr in der Seite stehen.
 

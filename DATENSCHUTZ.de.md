@@ -35,6 +35,7 @@ Dieses Dokument beschreibt, welche personenbezogenen Daten SAMONBOARDING verarbe
 | Wiederherstellungs-Einträge: Benutzername, Name, frühere OU, Gruppen, ob aktiv, wann und von wem offgeboardet; nach einem Löschversuch, der Ordner, aber nicht das Konto gelöscht hat, auch diese Ordnerpfade. **Keine Passwörter** | `data/offboarding.db` (SQLite) | Rückgängig machen eines versehentlichen Offboardings |
 | Anmeldesitzung inkl. Passwort des angemeldeten Admins (für die Anmeldung am DC mit seinen eigenen Rechten) | **Nur im Arbeitsspeicher**, nie auf der Festplatte. Weg nach Abmelden, 30 Minuten ohne Aktivität oder Neustart | Zugriff mit den Rechten des Benutzers |
 | Konfiguration (SMTP-Zugang, Templates, OUs) | `data/*.json` | Betrieb |
+| Angaben im Verarbeitungsverzeichnis: Verantwortlicher, Datenschutzbeauftragter, Ansprechpartner, Personen mit Zugriff und die übrigen selbst eingetragenen Texte | `data/verarbeitungsverzeichnis.json` (nur Administratoren), bis sie geändert werden; ist nicht im Diagnosepaket | Verzeichnis nach Art. 30 |
 | Merkliste der Verweise: Pfad (DN) und objectGUID der OUs und Gruppen, die in den Einstellungen und Templates gewählt sind. **Keine Konten, keine Personendaten** | `data/verweise.json` | Hinweis, wenn eine OU/Gruppe im AD umbenannt, verschoben oder gelöscht wurde |
 | Vertrauenswürdige DC-Zertifikate: Zertifikat (CA oder DC), Name und Adresse des DC, Fingerabdruck, Gültigkeit, wann zuerst und zuletzt gesehen; DNS-Namen der Domain Controller; wartende DCs. **Keine Konten, keine Personendaten, keine Passwörter** | `data/dc-zertifikate.json` (bis zum Zurücksetzen per `dc_pins reset`) | Erkennen, ob wirklich der eigene DC antwortet (Schutz der Passwörter beim Anmelden) |
 | Kontolisten der Module und AD-Struktur (Namen/DNs für die Auswahllisten) (Zwischenspeicher, damit der Wechsel zwischen den Bereichen schnell geht) | **Nur im Arbeitsspeicher**, je Sitzung; nach 60 Sekunden ungültig und beim nächsten Zugriff entfernt, sofort geleert bei jeder Änderung, beim Abmelden und beim Neustart. **Keine Kopie in einer Datenbank** | Bedienung |
@@ -128,7 +129,7 @@ Die Suche läuft als Textsuche nach dem Benutzernamen. Bitte prüft das Ergebnis
 
 ## 6. Was ihr als Verantwortliche noch tun müsst
 
-- [ ] **Verzeichnis von Verarbeitungstätigkeiten** (Art. 30): Eintrag anlegen. Die Vorlage unten hilft dabei.
+- [ ] **Verzeichnis von Verarbeitungstätigkeiten** (Art. 30): Formular unter *Einstellungen → Verarbeitungsverzeichnis* ausfüllen, speichern und drucken (siehe unten).
 - [ ] **Fristen festlegen und dokumentieren** (Löschkonzept). Die Standardwerte ggf. anpassen, auch für Backups von `data/`.
 - [ ] **Betriebsrat beteiligen**, falls vorhanden: Die Berichte zeichnen auf, was Administratoren tun. Das kann als technische Einrichtung zur Leistungs- und Verhaltenskontrolle gelten (§ 87 Abs. 1 Nr. 6 BetrVG).
 - [ ] **Eigenes Zertifikat** unter *Zertifikat* hochladen (statt des selbstsignierten) und `LDAP_ALLOW_PLAIN` auf `false` lassen.
@@ -138,16 +139,12 @@ Die Suche läuft als Textsuche nach dem Benutzernamen. Bitte prüft das Ergebnis
 - [ ] **Externer Mail-Anbieter** für die Benachrichtigungen? Dann einen Vertrag zur Auftragsverarbeitung (Art. 28) mit dem Anbieter abschließen bzw. prüfen und ihn im Verzeichnis der Verarbeitungstätigkeiten als Empfänger eintragen.
 - [ ] Den Einsatz mit eurem **Datenschutzbeauftragten** abstimmen.
 
-### Vorlage: Eintrag im Verzeichnis von Verarbeitungstätigkeiten
+### Verzeichnis von Verarbeitungstätigkeiten: das Formular im Programm
 
-| Feld | Inhalt |
-|---|---|
-| Bezeichnung | Verwaltung von Benutzerkonten im Active Directory (SAMONBOARDING) |
-| Zweck | Ein- und Austritt von Beschäftigten, Pflege von Konten, Wiederherstellung, Löschung |
-| Rechtsgrundlage | Art. 6 Abs. 1 lit. b DSGVO i. V. m. § 26 BDSG; Berichte: Art. 6 Abs. 1 lit. f, Art. 32 DSGVO |
-| Betroffene | Beschäftigte, externe Mitarbeitende mit Konto, IT-Administratoren |
-| Datenkategorien | Stammdaten (Name, Benutzername, E-Mail, Abteilung, Firma, Telefon, Vorgesetzter), Gruppen und OU, Protokolldaten |
-| Empfänger | Interne IT. Benachrichtigungen an den ausführenden Mitarbeiter (über euren Mailserver bzw. Mail-Anbieter). Sonst keine Dritten |
-| Drittland | Keins für die Verarbeitung der Beschäftigtendaten. Nur die abschaltbare Versionsprüfung ruft GitHub (USA) auf; übertragen wird dabei allein die IP-Adresse des Internetanschlusses (`UPDATE_CHECK=false` schaltet sie ab) |
-| Löschfristen | Änderungen __ Tage, Protokoll __ Tage, Wiederherstellungs-Einträge __ Tage, Sitzungen 30 Minuten Inaktivität (siehe Abschnitt 3) |
-| TOM | Siehe Abschnitt 4 |
+*Einstellungen → Verarbeitungsverzeichnis* (nur Administratoren) ersetzt die frühere Vorlage an dieser Stelle:
+
+- **Das Programm trägt ein**, immer nach den aktuellen Einstellungen: Zwecke, betroffene Personen, Datenkategorien und Speicherorte, Empfänger, Drittland, Löschfristen, technische und organisatorische Maßnahmen, Rechte der Betroffenen.
+- **Ihr ergänzt**: Verantwortlicher, Datenschutzbeauftragter, Ansprechpartner, Personen mit Zugriff, Auftragsverarbeiter und eigene Datensicherungen, bei Bedarf Rechtsgrundlage (ein Vorschlag steht schon da), Folgenabschätzung, Betriebsrat und Bemerkungen.
+- **Drucken / PDF** ergibt das fertige Dokument mit Feldern für die Unterschriften. Was noch fehlt, ist darin markiert.
+
+Das Formular ist keine Rechtsberatung; bitte vom Datenschutzbeauftragten prüfen lassen.

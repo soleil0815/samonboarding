@@ -336,7 +336,17 @@ Der Link **Datenschutz** (Anmeldeseite unten und Seitenleiste unter *Hilfe*) zei
 - Dein Passwort liegt nur während der Sitzung im Arbeitsspeicher.
 - **Auskunft (Art. 15 DSGVO):** Administratoren geben dort einen Benutzernamen ein und laden alles herunter, was die Anwendung über dieses Konto gespeichert hat (JSON). Vor der Herausgabe prüfen und Angaben über andere Personen schwärzen.
 
-Details für das Verzeichnis der Verarbeitungstätigkeiten stehen in `DATENSCHUTZ.de.md`.
+### Verarbeitungsverzeichnis (Administratoren)
+
+Menü **Verarbeitungsverzeichnis**: das Formular nach Art. 30 DSGVO für den Datenschutzbeauftragten und die Geschäftsführung.
+
+1. *Ihre Angaben* ausfüllen. Felder mit *(nötig)* gehören in jedem Fall hinein, oben steht, wie viele noch fehlen. Bei der Rechtsgrundlage gilt der graue Vorschlag, solange das Feld leer ist.
+2. **Speichern**. Die Angaben bleiben auf dem Server und lassen sich jederzeit ändern.
+3. **Drucken / PDF** öffnet das fertige Dokument mit Feldern für die Unterschriften. Für ein PDF im Druckfenster *Als PDF speichern* wählen. Gedruckt wird in der gerade gewählten Sprache.
+
+Daten, Empfänger, Löschfristen und Maßnahmen trägt das Programm selbst ein, immer nach den aktuellen Einstellungen. Nach einer Änderung (z. B. an den Löschfristen) also neu ausdrucken. Der gelbe Kasten zeigt, wonach der Datenschutzbeauftragte fragen wird; er wird nicht mitgedruckt.
+
+Das Formular ist keine Rechtsberatung: Bitte vom Datenschutzbeauftragten prüfen lassen. Ausführliche Angaben stehen in `DATENSCHUTZ.de.md`.
 
 ---
 

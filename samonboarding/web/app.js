@@ -331,6 +331,7 @@ function setLanguage(lang, save) {
     if (i18nObserver) { i18nObserver.takeRecords(); i18nObserve(); }
     const manualTab = document.getElementById('tab-faq');
     try { if (manualTab && !manualTab.classList.contains('hidden')) loadManual(); } catch(e) {}
+    try { renderProcessingRecord(); } catch(e) {}
     const newsModal = document.getElementById('news-modal');
     try { if (newsModal && !newsModal.classList.contains('hidden')) loadNews().then(renderNews); } catch(e) {}
 }
@@ -584,6 +585,8 @@ function setupRoleVisibility(role) {
     if(navReports) navReports.style.display = role === "Administrator" ? '' : 'none';
     const navCert = document.getElementById('nav-cert');
     if(navCert) navCert.style.display = role === "Administrator" ? '' : 'none';
+    const navProcessing = document.getElementById('nav-processing');
+    if(navProcessing) navProcessing.style.display = role === "Administrator" ? '' : 'none';
     const navDiagnose = document.getElementById('nav-diagnose');
     if(navDiagnose) navDiagnose.style.display = role === "Administrator" ? '' : 'none';
     // The structure of the whole domain (all OUs and groups) is for administrators only
@@ -918,6 +921,7 @@ async function sessionEnded(idle) {
     if (idle) { try { await fetch('/api/logout', {method: 'POST'}); } catch(e) {} }
     // Name the minutes only for inactivity; otherwise (maximum duration, logout in another tab) a general message
     try { sessionStorage.setItem('samonboarding.ended', idle ? String(Math.round(idleLimitMs / 60000)) : '0'); } catch(e) {}
+    leavingOnPurpose = true;
     location.reload();
 }
 
@@ -2131,7 +2135,7 @@ function showDirectory(dir) {
     el.textContent = label ? label + (dir.host ? ' · ' + dir.host : '') : '';
 }
 
-async function performLogout() { try { await fetch('/api/logout', {method: 'POST'}); } catch(e) {} finally { location.reload(); } }
+async function performLogout() { try { await fetch('/api/logout', {method: 'POST'}); } catch(e) {} finally { leavingOnPurpose = true; location.reload(); } }
 
 // ---------------------------------------------------------------
 // Manual (help): Markdown from the server, rendered safely (everything is escaped,
@@ -2301,7 +2305,7 @@ function clearErrorToasts() {
 
 async function switchTab(targetTab) {
     clearErrorToasts();
-    ['start', 'hire', 'usermgmt', 'offboard', 'delete', 'pwdreset', 'templates', 'smtp', 'infra', 'reports', 'cert', 'diagnose', 'faq'].forEach(tab => {
+    ['start', 'hire', 'usermgmt', 'offboard', 'delete', 'pwdreset', 'templates', 'smtp', 'infra', 'reports', 'cert', 'processing', 'diagnose', 'faq'].forEach(tab => {
         const el = document.getElementById('tab-' + tab);
         if(el) el.classList.toggle('hidden', tab !== targetTab);
         const btn = document.getElementById('nav-' + tab);
@@ -2317,6 +2321,7 @@ async function switchTab(targetTab) {
     currentTab = targetTab;
     if(targetTab === 'reports') { await loadReports(); return; }
     if(targetTab === 'cert') { await Promise.all([loadCertificate(), loadDcPins()]); return; }
+    if(targetTab === 'processing') { await loadProcessingRecord(); return; }
     if(targetTab === 'diagnose') return;  // built only on request (preview/download)
     if(targetTab === 'faq') { await loadManual(); return; }
 
@@ -2507,6 +2512,7 @@ const PALETTE_PAGES = [
     {tab: 'infra', label: 'AD-Struktur', icon: 'fa-sitemap'},
     {tab: 'reports', label: 'Berichte', icon: 'fa-clipboard-list'},
     {tab: 'cert', label: 'Zertifikat', icon: 'fa-certificate'},
+    {tab: 'processing', label: 'Verarbeitungsverzeichnis', sub: 'Datenschutz', icon: 'fa-file-shield'},
     {tab: 'diagnose', label: 'Diagnose', sub: 'Diagnosepaket', icon: 'fa-stethoscope'},
     {tab: 'faq', label: 'Handbuch', icon: 'fa-book'},
 ];
@@ -2683,7 +2689,7 @@ const REPORT_ACTIONS = {
     'deletion-execute': 'Konto gelöscht', 'deletion-batch': 'Konten gelöscht (mehrere)',
     'deletion-password-fail': 'Falsches Passwort bei Bestätigung', 'deletion-test': 'Speicherorte getestet',
     'template-save': 'Template gespeichert', 'template-delete': 'Template gelöscht', 'template-duplicate': 'Template kopiert',
-    'exchange-test': 'Exchange-Verbindung getestet', 'privacy-report': 'Datenschutz-Auskunft erstellt',
+    'exchange-test': 'Exchange-Verbindung getestet', 'privacy-report': 'Datenschutz-Auskunft erstellt', 'processing-record-save': 'Verarbeitungsverzeichnis gespeichert',
     'reports-delete': 'Berichte gelöscht', 'tls-upload': 'Zertifikat hochgeladen', 'tls-self-signed': 'Selbstsigniertes Zertifikat erzeugt', 'diagnose-package': 'Diagnosepaket erstellt'
 };
 const REPORT_LEVELS = {INFO: ['Info', 'rep-info'], WARNING: ['Warnung', 'rep-warn'], ERROR: ['Fehler', 'rep-fail'], CRITICAL: ['Fehler', 'rep-fail']};
@@ -2777,6 +2783,187 @@ async function loadReports(append) {
     }
     renderReports();
 }
+
+// ---------------------------------------------------------------
+// Record of processing activities (Art. 30 GDPR): the server fills in what the program knows (texts in both
+// languages), the administrator adds the rest. Printed from the state of the form.
+// ---------------------------------------------------------------
+let procData = null;      // last answer of the server
+let procValues = {};      // what the form shows, also while it is hidden
+let procRevision = 0;     // the saved state the form is based on
+const procText = t => t ? (uiLang === 'en' ? t.en : t.de) : '';
+
+function procDirty() {
+    return !!procData && procData.fields.some(f => (procValues[f.key] || '').trim() !== (procData.values[f.key] || ''));
+}
+function procMissing() {
+    return procData ? procData.fields.filter(f => f.required && !(procValues[f.key] || '').trim()) : [];
+}
+
+async function loadProcessingRecord() {
+    try {
+        const res = await fetch('/api/privacy/record');
+        const data = await res.json().catch(() => ({}));
+        if(!res.ok) { showToast(detailText(data.detail) || 'Das Verarbeitungsverzeichnis konnte nicht geladen werden.', 'error'); return; }
+        // Unsaved input stays, together with the state it is based on: saving then notices a change by someone else
+        if(procDirty()) procData = Object.assign({}, data, {values: procData.values, savedAt: procData.savedAt});
+        else { procData = data; procValues = Object.assign({}, data.values); procRevision = data.revision; }
+        renderProcessingRecord();
+    } catch(e) { showToast('Das Verarbeitungsverzeichnis konnte nicht geladen werden.', 'error'); }
+}
+
+function procFieldHtml(f) {
+    const id = 'proc-f-' + f.key;
+    const css = 'w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-100 text-sm focus:border-cyan-500 focus:outline-none';
+    const common = `id="${id}" data-key="${esc(f.key)}" maxlength="${Number(f.max)}" aria-describedby="${id}-hint" autocomplete="off" data-on-input="procInput(this)" class="${css}"`;
+    const value = esc(procValues[f.key] || '');
+    const placeholder = f.suggestion ? ` placeholder="${esc(procText(f.suggestion))}"` : '';
+    const need = f.required ? ` <span class="text-slate-500 font-normal">(${esc(tr('nötig'))})</span>` : '';
+    return `<div class="${f.long ? 'md:col-span-2' : ''}"><label for="${id}" class="field-label">${esc(procText(f.label))}${need}</label>`
+        + (f.long ? `<textarea ${common} rows="${f.suggestion ? 4 : 3}"${placeholder}>\n${value}</textarea>` : `<input type="text" ${common} value="${value}"${placeholder}>`)
+        + `<p id="${id}-hint" class="text-xs text-slate-500 mt-1">${esc(procText(f.hint))}</p></div>`;
+}
+
+function procInput(el) {
+    procValues[el.dataset.key] = el.value;
+    renderProcStatus();
+}
+
+function renderProcStatus() {
+    const missing = procMissing().length;
+    const saved = procData.savedAt ? `${tr('Gespeichert am')} ${fmtDateTime(procData.savedAt)}` : tr('Noch nicht gespeichert');
+    document.getElementById('proc-status').innerHTML =
+        (missing ? `<span class="rep-badge rep-warn">${esc(missing === 1 ? tr('1 nötige Angabe fehlt') : tr(`${missing} nötige Angaben fehlen`))}</span>`
+            : `<span class="rep-badge rep-ok">${esc(tr('Alle nötigen Angaben vorhanden'))}</span>`)
+        + (procDirty() ? `<span class="rep-badge rep-info">${esc(tr('Änderungen nicht gespeichert'))}</span>` : '')
+        + `<span translate="no">${esc(saved)}</span>`;
+}
+
+// One section filled in by the program: text, list, table (used on the page and in print)
+function procAutoHtml(s) {
+    let html = '';
+    if(s.text) html += `<p>${esc(procText(s.text))}</p>`;
+    if(s.list) html += '<ul>' + s.list.map(t => `<li>${esc(procText(t))}</li>`).join('') + '</ul>';
+    if(s.table) html += '<table><thead><tr>' + s.table.head.map(t => `<th>${esc(procText(t))}</th>`).join('') + '</tr></thead><tbody>'
+        + s.table.rows.map(r => '<tr>' + r.map(t => `<td>${esc(procText(t))}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
+    return html;
+}
+
+function renderProcessingRecord() {
+    if(!procData) return;
+    const doc = procData.document;
+    document.getElementById('proc-hints-box').classList.toggle('hidden', !doc.hints.length);
+    document.getElementById('proc-hints').innerHTML = doc.hints.map(h =>
+        `<div class="diag-hint"><i class="fa-solid fa-circle-info mt-0.5"></i><span>${esc(procText(h))}</span></div>`).join('');
+    document.getElementById('proc-fields').innerHTML = procData.fields.map(procFieldHtml).join('');
+    document.getElementById('proc-auto').innerHTML = doc.sections.map(s => [s, procAutoHtml(s)]).filter(x => x[1])
+        .map(x => `<h4>${esc(procText(x[0].title))}</h4>${x[1]}`).join('');
+    renderProcStatus();
+}
+
+function saveProcessingRecord() {
+    if(!procData) return;
+    return busyRun('processing-record', 'proc-save-btn', 'Wird gespeichert …', async () => {
+        const sent = Object.assign({}, procValues);
+        try {
+            const res = await fetch('/api/privacy/record', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({revision: procRevision, values: sent})});
+            const data = await res.json().catch(() => ({}));
+            if(!res.ok) { showToast(detailText(data.detail) || 'Das Verarbeitungsverzeichnis konnte nicht gespeichert werden.', 'error'); return; }
+            procRevision = data.revision;
+            procData.values = data.values;  // typed on while saving: stays in the form as an unsaved change
+            procData.savedAt = data.savedAt;
+            renderProcStatus();
+            showToast('Verarbeitungsverzeichnis gespeichert.', 'success');
+        } catch(e) { showToast('Das Verarbeitungsverzeichnis konnte nicht gespeichert werden.', 'error'); }
+    });
+}
+
+function procPrintField(f, plain) {
+    const value = (procValues[f.key] || '').trim();
+    let html = '';
+    if(value) html = `<div class="given">${esc(value)}</div>`;
+    else if(f.suggestion) html = `<div class="given">${esc(procText(f.suggestion))}</div><div class="open">${esc(tr('Vorschlag des Programms – noch zu prüfen'))}</div>`;
+    else if(f.required) html = `<div class="open">${esc(tr('noch auszufüllen'))}</div>`;
+    if(!html) return '';
+    return plain ? html : `<div class="field"><div class="label">${esc(procText(f.label))}</div><div>${html}</div></div>`;
+}
+
+function processingRecordHtml() {
+    const T = text => esc(tr(text));
+    const doc = procData.document;
+    const byKey = {};
+    procData.fields.forEach(f => { byKey[f.key] = f; });
+    const sections = doc.sections.map(s => [s, procAutoHtml(s) + (s.fields || []).map(k => procPrintField(byKey[k], s.plain)).join('')])
+        .filter(x => x[1]).map((x, i) => `<section><h2>${i + 1}. ${esc(procText(x[0].title))}</h2>${x[1]}</section>`).join('');
+    const today = new Date().toLocaleDateString(uiLang === 'en' ? 'en-GB' : 'de-DE');
+    const draft = procDirty() || !procData.savedAt;
+    const sign = who => `<div class="sign"><div class="line"></div>${T('Ort, Datum')}, ${T(who)}</div>`;
+    return `<!DOCTYPE html>
+        <html lang="${uiLang}">
+        <head>
+            <meta charset="UTF-8">
+            <title>${T('Verzeichnis von Verarbeitungstätigkeiten')} - SAMONBOARDING</title>
+            <style>
+                @page { size: A4; margin: 18mm 16mm; }
+                body { font-family: Arial, sans-serif; font-size: 14px; margin: 0; color: #1e293b; line-height: 1.5; }
+                @media screen { body { max-width: 800px; margin: 32px auto; padding: 0 20px; } }
+                header { border-bottom: 2px solid #0284c7; padding-bottom: 12px; margin-bottom: 18px; }
+                h1 { margin: 0; color: #0284c7; font-size: 22px; }
+                header p { margin: 4px 0 0; color: #475569; font-size: 13px; }
+                .draft { display: inline-block; margin-top: 8px; padding: 3px 10px; border: 1px solid #b45309; border-radius: 6px; color: #b45309; font-weight: bold; font-size: 13px; }
+                h2 { font-size: 15px; margin: 20px 0 6px; color: #0f172a; break-after: avoid; }
+                p { margin: 0 0 6px; }
+                ul { margin: 0 0 6px; padding-left: 20px; }
+                table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+                th, td { text-align: left; vertical-align: top; border: 1px solid #cbd5e1; padding: 5px 8px; font-size: 13px; overflow-wrap: break-word; }
+                td:first-child { width: 26%; }
+                th { background: #f1f5f9; }
+                tr, li, .sign { break-inside: avoid; }
+                .field { display: flex; gap: 12px; margin: 6px 0; }
+                .label { width: 190px; flex: none; font-weight: bold; color: #475569; }
+                .field > div:last-child { flex: 1; min-width: 0; }
+                .given { white-space: pre-wrap; overflow-wrap: anywhere; }
+                .open { color: #b45309; font-style: italic; }
+                .signs { display: flex; gap: 40px; margin-top: 56px; }
+                .sign { flex: 1; font-size: 12px; color: #475569; }
+                .line { border-bottom: 1px solid #475569; margin-bottom: 4px; }
+                footer { margin-top: 28px; font-size: 12px; color: #64748b; }
+            </style>
+        </head>
+        <body>
+            <header>
+                <h1>${T('Verzeichnis von Verarbeitungstätigkeiten')}</h1>
+                <p>${T('nach Art. 30 Abs. 1 DSGVO')} · ${T('Stand')} ${esc(today)}</p>
+                ${draft ? `<div class="draft">${T('Entwurf – nicht gespeichert')}</div>` : ''}
+            </header>
+            ${sections}
+            <div class="signs">${sign('Unterschrift Verantwortlicher')}${sign('Unterschrift Datenschutzbeauftragter')}</div>
+            <footer>${T('Erstellt mit')} SAMONBOARDING ${esc(doc.version)}. ${T('Fristen, Empfänger und Maßnahmen entsprechen den Einstellungen am Tag des Ausdrucks.')}</footer>
+        </body>
+        </html>`;
+}
+
+function printProcessingRecord() {
+    if(!procData) return;
+    const printWindow = window.open('', '_blank');
+    if(!printWindow) {
+        alert(tr('Das Fenster zum Drucken wurde blockiert. Bitte Pop-ups für diese Seite erlauben.'));
+        return;
+    }
+    printWindow.document.write(processingRecordHtml());
+    printWindow.document.close();
+    // Print from here: the new window inherits the page's CSP, an inline script there would be blocked
+    printWindow.focus();
+    printWindow.print();
+}
+
+// F5 or closing the tab must not silently throw away what was typed. Signing out and the idle sign-out do not ask:
+// the page has to disappear then
+let leavingOnPurpose = false;
+if(typeof window !== 'undefined' && window.addEventListener) window.addEventListener('beforeunload', e => {
+    if(!leavingOnPurpose && procDirty()) { e.preventDefault(); e.returnValue = ''; }
+});
 
 // ---------------------------------------------------------------
 // HTTPS certificate (administrators only)
