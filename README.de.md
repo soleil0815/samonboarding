@@ -793,7 +793,11 @@ Ein Reverse Proxy ist nicht mehr nötig. Wer trotzdem einen verwendet, leitet an
 - **Dateirechte:** Konfiguration (mit SMTP-Passwort), Datenbanken und Zertifikatsschlüssel werden nur für den Eigentümer lesbar gespeichert (0600)
 - **SMTP-Passwort:** Wird Server oder Benutzername geändert, muss das Passwort neu eingegeben werden. So lässt sich das gespeicherte Passwort nicht an einen fremden Server schicken
 - **Datenschutz in der Oberfläche:** Der Link *Datenschutz* (Anmeldeseite unten, Seitenleiste unter *Hilfe*) zeigt kurz, was gespeichert wird und die aktuellen Löschfristen. Administratoren können dort die Auskunft nach Art. 15 DSGVO für ein Konto als JSON herunterladen (wird in den Berichten vermerkt)
-- **Datenschutz:** Welche Daten wo liegen, Löschfristen, eingebaute Maßnahmen und eine Vorlage für das Verzeichnis von Verarbeitungstätigkeiten stehen in [DATENSCHUTZ.de.md](DATENSCHUTZ.de.md)
+- **Datenschutz:** Welche Daten wo liegen, Löschfristen, eingebaute Maßnahmen und offene Aufgaben stehen in [DATENSCHUTZ.de.md](DATENSCHUTZ.de.md)
+- **Verarbeitungsverzeichnis (Art. 30 DSGVO):** Unter *Einstellungen → Verarbeitungsverzeichnis* füllen Administratoren das Formular für den Datenschutzbeauftragten aus, speichern und drucken es (oder sichern es als PDF). Zwecke, Daten, Empfänger, Löschfristen und Maßnahmen trägt das Programm nach den aktuellen Einstellungen selbst ein. Gespeichert werden nur die eigenen Angaben (`data/verarbeitungsverzeichnis.json`)
+
+  ![Verarbeitungsverzeichnis: Stand, Hinweise für den Datenschutzbeauftragten und das Formular mit den eigenen Angaben](docs/images/verarbeitungsverzeichnis.png)
+
 - **Keine Verbindungen ins Internet im Betrieb:** Tailwind-CSS, Schriften (Inter, IBM Plex Mono) und Icons (Font Awesome) werden beim Docker-Build ins Image gepackt und vom eigenen Server ausgeliefert. Es gibt keine CDNs, kein Google Fonts und keine Telemetrie. Einzige Ausnahme: Der Server fragt einmal am Tag bei GitHub die Liste der Versionen ab, ohne etwas mitzuschicken ([Versionsprüfung](#versionsprüfung), abschaltbar mit `UPDATE_CHECK=false`). Zusätzlich verbietet ein Content-Security-Policy-Header dem Browser, irgendetwas von fremden Servern zu laden und Inline-Skripte auszuführen (die Oberflächenlogik ist eine eigene Datei, `/app.js`). Internet braucht nur der **Build** (npm, pip, Docker-Basisimages). Verbindungen gehen im Betrieb nur zu deinen eigenen Diensten – Domänencontroller, Dateiserver, SMTP und ggf. Exchange – und zur Versionsprüfung zu GitHub
 - **Schwachstellen-Prüfung (Trivy):** Jedes Image wird vor der Veröffentlichung mit [Trivy](https://trivy.dev) geprüft, das veröffentlichte Image zusätzlich jeden Tag. Schwachstellen HOCH/KRITISCH mit verfügbarer Korrektur stoppen das Release – außer das korrigierte Paket ist noch nicht installierbar: dann gilt eine befristete Ausnahme (HOCH 14 Tage, KRITISCH 7). Ablauf, Sicherheitsupdates (`-s<Zähler>`) und was bei einem roten Lauf zu tun ist: Abschnitt *Automatische Sicherheitsupdates*.
 - Die Anwendung läuft nur über HTTPS (siehe oben). Am besten ein eigenes Zertifikat hinterlegen und `LDAP_ALLOW_PLAIN` auf `false` lassen (Standard)
@@ -894,7 +898,8 @@ samonboarding/
   web/i18n.json             englische Texte (Oberfläche, Meldungen, Mails)
   web/manual/               Handbuch (HANDBUCH.md, MANUAL.en.md) - erscheint in der Oberfläche unter Hilfe → Handbuch
   i18n.py                   Übersetzer auf dem Server (Mails) und Sprache je Anfrage (Header X-UI-Lang)
-  routers/privacy_info.py   Datenschutz-Fenster: Fristen (/api/privacy-info) und Auskunft für Admins (/api/privacy/report)
+  routers/privacy_info.py   Datenschutz-Fenster: Fristen (/api/privacy-info) und für Admins Auskunft (/api/privacy/report), Verarbeitungsverzeichnis (/api/privacy/record)
+  processing_record.py      Verarbeitungsverzeichnis (Art. 30 DSGVO): Texte aus den aktuellen Einstellungen, eigene Angaben
   privacy.py                Datenschutz: Aufbewahrungsfristen (täglich), Auskunft (python -m samonboarding.privacy)
   datastate.py              Datenstand: Sicherung vor einem Versionswechsel, Migrationen, Schutz vor älteren Versionen
 DATENSCHUTZ.de.md           Datenschutz-Dokumentation (DSGVO), englisch: DATA-PROTECTION.md

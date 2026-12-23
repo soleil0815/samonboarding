@@ -338,7 +338,17 @@ The **Data protection** link (bottom of the sign-in page and in the sidebar unde
 - Your password is only held in memory during the session.
 - **Subject access (Art. 15 GDPR):** administrators enter a user name there and **Download** everything the application has stored about that account (JSON). Review it before handing it out and redact information about other people.
 
-Details for the record of processing activities are in `DATA-PROTECTION.md`.
+### Record of processing (administrators)
+
+Menu **Record of processing**: the form under Art. 30 GDPR for the data protection officer and management.
+
+1. Fill in *Your details*. Fields marked *(required)* always belong in the record; the top of the page shows how many are still missing. For the legal basis, the grey suggestion applies as long as the field is empty.
+2. **Save**. The details stay on the server and can be changed at any time.
+3. **Print / PDF** opens the finished document with lines for the signatures. For a PDF choose *Save as PDF* in the print dialog. It is printed in the language currently selected.
+
+The program fills in data, recipients, retention periods and measures itself, always from the current settings. So print it again after a change (e.g. to the retention periods). The yellow box shows what the data protection officer will ask about; it is not printed.
+
+The form is not legal advice: please have the data protection officer check it. Full details are in `DATA-PROTECTION.md`.
 
 ---
 

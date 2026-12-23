@@ -1124,7 +1124,43 @@
 ,
   "Zum Freigeben fehlt der Fingerabdruck des Zertifikats.": "The certificate's fingerprint is missing for the approval.",
   "Die Datei der gemerkten DC-Zertifikate (data/dc-zertifikate.json) ist nicht lesbar - Anmeldungen werden abgelehnt, bis sie auf dem Server zurückgesetzt ist: docker compose exec samonboarding python -m samonboarding.dc_pins reset": "The file of the remembered DC certificates (data/dc-zertifikate.json) cannot be read - sign-ins are refused until it is reset on the server: docker compose exec samonboarding python -m samonboarding.dc_pins reset",
-  "Die gemerkten Zertifikate der Domain Controller (data/dc-zertifikate.json) sind nicht lesbar oder nicht speicherbar - die Anmeldung wurde aus Sicherheitsgründen abgebrochen. Auf dem Server prüfen (Speicherplatz, Rechte) oder zurücksetzen: docker compose exec samonboarding python -m samonboarding.dc_pins reset": "The remembered certificates of the domain controllers (data/dc-zertifikate.json) cannot be read or saved - the sign-in was stopped for security reasons. Check on the server (disk space, permissions) or reset: docker compose exec samonboarding python -m samonboarding.dc_pins reset"
+  "Die gemerkten Zertifikate der Domain Controller (data/dc-zertifikate.json) sind nicht lesbar oder nicht speicherbar - die Anmeldung wurde aus Sicherheitsgründen abgebrochen. Auf dem Server prüfen (Speicherplatz, Rechte) oder zurücksetzen: docker compose exec samonboarding python -m samonboarding.dc_pins reset": "The remembered certificates of the domain controllers (data/dc-zertifikate.json) cannot be read or saved - the sign-in was stopped for security reasons. Check on the server (disk space, permissions) or reset: docker compose exec samonboarding python -m samonboarding.dc_pins reset",
+  "Verarbeitungsverzeichnis": "Record of processing",
+  "Für den Datenschutzbeauftragten und die Geschäftsführung, nach Art. 30 DSGVO (Nur Administratoren)": "For the data protection officer and management, under Art. 30 GDPR (administrators only)",
+  "Was das Programm über sich selbst weiß, trägt es immer aktuell ein: Daten, Empfänger, Löschfristen, Schutzmaßnahmen. Sie ergänzen nur, was es nicht wissen kann.": "The program always fills in the current state of what it knows about itself: data, recipients, retention periods, security measures. You only add what it cannot know.",
+  "Drucken / PDF": "Print / PDF",
+  "Danach wird Ihr Datenschutzbeauftragter fragen": "Your data protection officer will ask about this",
+  "Diese Hinweise werden nicht mitgedruckt.": "These notes are not printed.",
+  "Ihre Angaben": "Your details",
+  "Das trägt das Programm ein": "Filled in by the program",
+  "Keine Rechtsberatung. Bitte vom Datenschutzbeauftragten prüfen lassen.": "Not legal advice. Please have the data protection officer check it.",
+  "Ausführlich:": "In detail:",
+  "Verarbeitungsverzeichnis (Art. 30 DSGVO) öffnen": "Open the record of processing (Art. 30 GDPR)",
+  "Das Verarbeitungsverzeichnis konnte nicht geladen werden.": "The record of processing could not be loaded.",
+  "nötig": "required",
+  "Gespeichert am": "Saved on",
+  "Noch nicht gespeichert": "Not saved yet",
+  "1 nötige Angabe fehlt": "1 required detail is missing",
+  "Alle nötigen Angaben vorhanden": "All required details are there",
+  "Änderungen nicht gespeichert": "Changes not saved",
+  "Das Verarbeitungsverzeichnis konnte nicht gespeichert werden.": "The record of processing could not be saved.",
+  "Verarbeitungsverzeichnis gespeichert.": "Record of processing saved.",
+  "Verarbeitungsverzeichnis gespeichert": "Record of processing saved",
+  "Vorschlag des Programms – noch zu prüfen": "Suggestion by the program – still to be checked",
+  "noch auszufüllen": "still to be filled in",
+  "Verzeichnis von Verarbeitungstätigkeiten": "Record of processing activities",
+  "nach Art. 30 Abs. 1 DSGVO": "under Art. 30(1) GDPR",
+  "Stand": "as of",
+  "Entwurf – nicht gespeichert": "Draft – not saved",
+  "Ort, Datum": "Place, date",
+  "Unterschrift Verantwortlicher": "signature of the controller",
+  "Unterschrift Datenschutzbeauftragter": "signature of the data protection officer",
+  "Erstellt mit": "Created with",
+  "Fristen, Empfänger und Maßnahmen entsprechen den Einstellungen am Tag des Ausdrucks.": "Retention periods, recipients and measures reflect the settings on the day of printing.",
+  "Nur Administratoren dürfen das Verarbeitungsverzeichnis bearbeiten.": "Only administrators may edit the record of processing.",
+  "Unbekanntes Feld im Verarbeitungsverzeichnis.": "Unknown field in the record of processing.",
+  "Inzwischen hat jemand anderes das Verarbeitungsverzeichnis gespeichert. Bitte die eigenen Änderungen kopieren, die Seite neu laden und erneut eintragen.": "Someone else has saved the record of processing in the meantime. Please copy your changes, reload the page and enter them again.",
+  "Das Verarbeitungsverzeichnis konnte nicht gespeichert werden. Bitte Speicherplatz und Rechte des Datenordners prüfen.": "The record of processing could not be saved. Please check disk space and permissions of the data folder."
  },
  "patterns": [
   [
@@ -2058,6 +2094,14 @@
   [
    "Ein weiterer Domain Controller ({0}) mit selbst ausgestelltem Zertifikat wartet auf Freigabe. Ein Administrator gibt ihn unter Einstellungen → Zertifikat frei (Fingerabdruck vorher mit dem DC vergleichen) - oder auf dem Server: docker compose exec samonboarding python -m samonboarding.dc_pins approve \"{1}\". Bitte erneut anmelden; vielleicht antwortet dann ein bekannter DC.",
    "A further domain controller ({0}) with a self-signed certificate waits for approval. An administrator approves it under Settings → Certificate (compare the fingerprint with the DC first) - or on the server: docker compose exec samonboarding python -m samonboarding.dc_pins approve \"{1}\". Please sign in again; perhaps a known DC answers then."
+  ],
+  [
+   "{0} nötige Angaben fehlen",
+   "{0} required details are missing"
+  ],
+  [
+   "Das Feld „{0}“ ist zu lang (höchstens {1} Zeichen).",
+   "The field “{0}” is too long (at most {1} characters)."
   ]
  ],
  "textSlots": {

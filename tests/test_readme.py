@@ -17,9 +17,10 @@ class ReadmeImageTests(unittest.TestCase):
             # always the light pictures, also for readers with GitHub in dark mode (no <picture> variants)
             self.assertNotIn("<picture>", text, name)
             images = IMAGE_RE.findall(text)
+            pictures = ("anmeldung", "start", "onboarding", "loeschen", "verarbeitungsverzeichnis")
             self.assertEqual(
                 [path for _, path in images],
-                [f"docs/images/{n}{suffix}.png" for n in ("anmeldung", "start", "onboarding", "loeschen")],
+                [f"docs/images/{n}{suffix}.png" for n in pictures],
                 name,
             )
             for alt, path in images:

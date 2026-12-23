@@ -793,7 +793,11 @@ A reverse proxy is no longer needed. If you use one anyway, forward to `https://
 - **File permissions:** configuration (including the SMTP password), databases and the certificate key are stored readable by the owner only (0600)
 - **SMTP password:** if server or user name change, the password must be entered again, so the stored password cannot be sent to a foreign server
 - **Data protection in the interface:** the *Data protection* link (bottom of the sign-in page, sidebar under *Help*) briefly shows what is stored and the current retention periods. Administrators can download the subject access report (Art. 15 GDPR) for an account as JSON there (recorded in the reports)
-- **Data protection:** which data is kept where, retention periods, built-in measures and a template for the record of processing activities are in [DATA-PROTECTION.md](DATA-PROTECTION.md)
+- **Data protection:** which data is kept where, retention periods, built-in measures and open tasks are in [DATA-PROTECTION.md](DATA-PROTECTION.md)
+- **Record of processing activities (Art. 30 GDPR):** under *Settings → Record of processing* administrators fill in the form for the data protection officer, save it and print it (or keep it as a PDF). The program fills in purposes, data, recipients, retention periods and measures itself from the current settings. Only your own details are stored (`data/verarbeitungsverzeichnis.json`)
+
+  ![Record of processing: status, notes for the data protection officer and the form for your own details](docs/images/verarbeitungsverzeichnis-en.png)
+
 - **No internet connections at runtime:** Tailwind CSS, fonts (Inter, IBM Plex Mono) and icons (Font Awesome) are packed into the image during the Docker build and served by the application itself. There are no CDNs, no Google Fonts and no telemetry. The only exception: once a day the server fetches the list of versions from GitHub without sending anything along ([Version check](#version-check), switched off with `UPDATE_CHECK=false`). In addition, a Content Security Policy header forbids the browser to load anything from other servers and to run inline scripts (the interface logic is its own file, `/app.js`). Only the **build** needs internet (npm, pip, Docker base images). At runtime, connections go only to your own services – domain controller, file server, SMTP and, if configured, Exchange – and to GitHub for the version check
 - **Vulnerability scan (Trivy):** every image is scanned with [Trivy](https://trivy.dev) before it is published, the published image additionally every day. HIGH/CRITICAL vulnerabilities with an available fix stop the release – unless the fixed package cannot be installed yet: then a temporary exception applies (HIGH 14 days, CRITICAL 7). Process, security updates (`-s<counter>`) and what to do when a run is red: section *Automatic security updates*.
 - The application runs over HTTPS only (see above). Ideally install your own certificate and leave `LDAP_ALLOW_PLAIN` at `false` (default)
@@ -894,7 +898,8 @@ samonboarding/
   web/i18n.json             English texts (interface, messages, mails)
   web/manual/               manual (HANDBUCH.md, MANUAL.en.md) - shown in the interface under Help → Manual
   i18n.py                   server-side translator (mails) and per-request language (header X-UI-Lang)
-  routers/privacy_info.py   data protection window: retention (/api/privacy-info) and subject access for admins (/api/privacy/report)
+  routers/privacy_info.py   data protection window: retention (/api/privacy-info) and, for admins, subject access (/api/privacy/report), record of processing (/api/privacy/record)
+  processing_record.py      record of processing activities (Art. 30 GDPR): texts from the current settings, own details
   privacy.py                data protection: retention periods (daily), subject access (python -m samonboarding.privacy)
   datastate.py              data state: backup before a version change, migrations, protection against older versions
 DATA-PROTECTION.md          data protection documentation (GDPR), German: DATENSCHUTZ.de.md
